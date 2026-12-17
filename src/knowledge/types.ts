@@ -2,6 +2,7 @@
 
 export interface RecordingCollection {
   id: string; name: string; description: string; revision: number;
+  parentId: string | null;
   createdAt: string; updatedAt: string;
   /** Active recordings only; trashed members are kept but not counted. */
   recordingCount: number;

@@ -134,8 +134,113 @@
 .sidebar-group .sidebar-collections {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
   padding: 0 12px;
+}
+.sidebar-group-action {
+  margin-left: auto;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted-foreground);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.sidebar-group-action:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.sidebar-group-action svg {
+  width: 13px;
+  height: 13px;
+}
+.sidebar-collection-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.sidebar-collection-row > .nav-item {
+  flex: 1;
+  min-width: 0;
+  padding-right: 26px;
+}
+.desktop-sidebar.is-collapsed .sidebar-collection-row > .nav-item {
+  padding-right: 0;
+}
+.sidebar-tree-toggle {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  margin-right: -4px;
+  color: var(--muted-foreground);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.sidebar-tree-toggle:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.sidebar-tree-toggle svg {
+  width: 12px;
+  height: 12px;
+}
+.sidebar-subfolder-add {
+  position: absolute;
+  right: 4px;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted-foreground);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+.sidebar-collection-row:hover .sidebar-subfolder-add,
+.sidebar-subfolder-add:focus-visible {
+  opacity: 1;
+}
+.sidebar-subfolder-add:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.sidebar-subfolder-add svg {
+  width: 13px;
+  height: 13px;
+}
+.sidebar-collections-empty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px;
+  border-radius: 8px;
+  border: 1px dashed var(--border);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  cursor: pointer;
+}
+.sidebar-collections-empty:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.sidebar-collections-empty svg {
+  width: 15px;
+  height: 15px;
 }
 body.is-reordering-sidebar {
   user-select: none;
