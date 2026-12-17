@@ -21,6 +21,7 @@ export function TranscriptionProfilesPanel() {
   const [presets, setPresets] = useState<ProfilePreset[]>([])
   const [settings, setSettings] = useState<AiSettings | null>(null)
   const [editing, setEditing] = useState<TranscriptionProfile | 'new' | null>(null)
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [busy, setBusy] = useState(''), [error, setError] = useState('')
   const load = useCallback(async () => {
     const [list, ai] = await Promise.all([profilesApi.list(), aiSettingsApi.get()])
@@ -55,15 +56,29 @@ export function TranscriptionProfilesPanel() {
           </div>
           {fit && fit.ignored.length > 0 && <p className="profile-hint" data-warn>{t('{provider} ignores the {items}.', { provider: fit.label, items: joinLabels(fit.ignored, 'conjunction') })}</p>}
           <footer>
-            <Button size="sm" variant="ghost" onClick={() => setEditing(profile)}><Pencil />{t('Edit')}</Button>
-            <Button size="sm" variant="ghost" disabled={busy === profile.id} onClick={() => { if (window.confirm(t('Delete the profile “{name}”? Transcripts made with it keep their provenance.', { name: profile.name }))) void run(profile.id, () => profilesApi.remove(profile.id)) }}>{busy === profile.id ? <Loader2 className="animate-spin" /> : <Trash2 />}{t('Delete')}</Button>
+            <Button size="sm" variant="ghost" onClick={() => { setConfirmDeleteId(null); setEditing(profile) }}><Pencil />{t('Edit')}</Button>
+            {confirmDeleteId === profile.id ? (
+              <>
+                <Button size="sm" variant="destructive" disabled={busy === profile.id} onClick={() => { setConfirmDeleteId(null); void run(profile.id, () => profilesApi.remove(profile.id)) }}>
+                  {busy === profile.id ? <Loader2 className="animate-spin" /> : <Trash2 />}{t('Confirm delete')}
+                </Button>
+                <Button size="sm" variant="ghost" disabled={busy === profile.id} onClick={() => setConfirmDeleteId(null)}>{t('Cancel')}</Button>
+              </>
+            ) : (
+              <Button size="sm" variant="ghost" disabled={busy === profile.id} onClick={() => setConfirmDeleteId(profile.id)}>
+                {busy === profile.id ? <Loader2 className="animate-spin" /> : <Trash2 />}{t('Delete')}
+              </Button>
+            )}
           </footer>
         </li>
       })}</ul>}
       <div>
         <p className="profile-hint">{t('Start from a preset')}</p>
-        <div className="profile-presets">{presets.map(preset => <button key={preset.id} type="button" disabled={Boolean(busy)} title={preset.description} onClick={() => void run(`preset:${preset.id}`, () => profilesApi.create({ preset: preset.id }))}>
-          {busy === `preset:${preset.id}` ? <Loader2 className="animate-spin" /> : <Sparkles />}{preset.name}</button>)}</div>
+        <div className="profile-presets">{presets.map(preset => {
+          const alreadyAdded = profiles.some(profile => profile.name.toLowerCase() === preset.name.toLowerCase())
+          return <button key={preset.id} type="button" disabled={Boolean(busy) || alreadyAdded} title={alreadyAdded ? t('Already added') : preset.description} onClick={() => void run(`preset:${preset.id}`, () => profilesApi.create({ preset: preset.id }))}>
+            {busy === `preset:${preset.id}` ? <Loader2 className="animate-spin" /> : <Sparkles />}{preset.name}</button>
+        })}</div>
       </div>
     </>}
     {editing && settings && <ProfileEditor settings={settings} profile={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={async () => { setEditing(null); await changed() }} />}

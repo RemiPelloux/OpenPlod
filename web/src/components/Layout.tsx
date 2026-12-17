@@ -36,6 +36,7 @@ import {
 } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
 import { getRuntime, apiUrl, authenticatedHeaders } from "@/lib/runtime";
+import { invoke } from "@tauri-apps/api/core";
 import { useTheme } from "@/hooks/useTheme";
 import { buildInfo, buildLabel } from "@/lib/build-info";
 import { knowledgeApi, type RecordingCollection } from "@/lib/knowledge";
@@ -380,13 +381,23 @@ export function Layout() {
                   <i />
                   {t("Build {label}", { label: buildLabel })}
                 </span>
-                <Smartphone />
-                <NavLink to="/developer">API</NavLink>
-                <NavLink to="/developer">MCP</NavLink>
+                <Link to="/android" aria-label="Android" title="Android">
+                  <Smartphone />
+                </Link>
+                <Link to="/developer">API</Link>
+                <Link to="/developer">MCP</Link>
                 <a
                   href="https://github.com/RemiPelloux/OpenPlod"
                   target="_blank"
                   rel="noreferrer"
+                  onClick={(event) => {
+                    if (runtime.mode === "desktop") {
+                      event.preventDefault();
+                      void invoke("open_external_url", {
+                        url: "https://github.com/RemiPelloux/OpenPlod",
+                      }).catch(() => {});
+                    }
+                  }}
                 >
                   GitHub
                 </a>
