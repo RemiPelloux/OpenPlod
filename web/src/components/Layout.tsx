@@ -8,6 +8,7 @@ import {
   FileText,
   Folder,
   FolderHeart,
+  GripVertical,
   HardDrive,
   Home,
   Mic,
@@ -68,18 +69,67 @@ const desktopNav = (): DesktopNavItem[] => [
   { id: "developer", to: "/developer", icon: Workflow, label: "API & MCP" },
 ];
 
-const SIDEBAR_ORDER_KEY = "openplod.sidebar.order";
-const SIDEBAR_COLLAPSED_KEY = "openplod.sidebar.collapsed";
+type SidebarGroupId = "main" | "library" | "collections";
 
-function loadSidebarOrder(): string[] {
+const SIDEBAR_ORDER_KEY = "openplod.sidebar.order";
+const SIDEBAR_GROUPS_KEY = "openplod.sidebar.groups";
+const SIDEBAR_LIBRARY_ORDER_KEY = "openplod.sidebar.libraryOrder";
+const SIDEBAR_COLLECTIONS_ORDER_KEY = "openplod.sidebar.collectionsOrder";
+const SIDEBAR_COLLAPSED_KEY = "openplod.sidebar.collapsed";
+const DEFAULT_SIDEBAR_GROUPS: SidebarGroupId[] = ["main", "library", "collections"];
+
+function loadStringOrder(key: string): string[] {
   try {
-    const raw = localStorage.getItem(SIDEBAR_ORDER_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string") : [];
   } catch {
     return [];
   }
+}
+
+function loadSidebarGroups(): SidebarGroupId[] {
+  const saved = loadStringOrder(SIDEBAR_GROUPS_KEY);
+  const valid = saved.filter((id): id is SidebarGroupId =>
+    DEFAULT_SIDEBAR_GROUPS.includes(id as SidebarGroupId),
+  );
+  const missing = DEFAULT_SIDEBAR_GROUPS.filter((id) => !valid.includes(id));
+  return [...valid, ...missing];
+}
+
+function saveOrder(key: string, ids: string[]) {
+  try {
+    localStorage.setItem(key, JSON.stringify(ids));
+  } catch {
+    /* ignore unavailable storage */
+  }
+}
+
+function applyOrder<T extends { id: string }>(items: T[], order: string[]): T[] {
+  if (!order.length) return items;
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const result: T[] = [];
+  for (const id of order) {
+    const found = byId.get(id);
+    if (found) {
+      result.push(found);
+      byId.delete(id);
+    }
+  }
+  for (const remaining of byId.values()) result.push(remaining);
+  return result;
+}
+
+function moveInList(ids: string[], sourceId: string, targetId: string): string[] | null {
+  if (!sourceId || sourceId === targetId) return null;
+  const next = [...ids];
+  const from = next.indexOf(sourceId);
+  const to = next.indexOf(targetId);
+  if (from === -1 || to === -1) return null;
+  next.splice(from, 1);
+  next.splice(to, 0, sourceId);
+  return next;
 }
 
 function loadSidebarCollapsed(): boolean {
@@ -131,9 +181,26 @@ export function Layout() {
   const [collections, setCollections] = useState<RecordingCollection[]>([]);
   const sidebarPane = useResizableWidth("sidebar", 230, 170, 420);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(loadSidebarCollapsed);
-  const [navOrder, setNavOrder] = useState<string[]>(loadSidebarOrder);
-  const [draggingId, setDraggingId] = useState<string | null>(null);
-  const [dragOverId, setDragOverId] = useState<string | null>(null);
+  const [groupOrder, setGroupOrder] = useState<SidebarGroupId[]>(loadSidebarGroups);
+  const [navOrder, setNavOrder] = useState<string[]>(() => loadStringOrder(SIDEBAR_ORDER_KEY));
+  const [libraryOrder, setLibraryOrder] = useState<string[]>(() => loadStringOrder(SIDEBAR_LIBRARY_ORDER_KEY));
+  const [collectionsOrder, setCollectionsOrder] = useState<string[]>(() => loadStringOrder(SIDEBAR_COLLECTIONS_ORDER_KEY));
+  const [dragState, setDragState] = useState<{
+    kind: "item" | "group";
+    groupId: SidebarGroupId;
+    id: string;
+    overId: string | null;
+  } | null>(null);
+  const pointerDragRef = useRef<{
+    kind: "item" | "group";
+    groupId: SidebarGroupId;
+    id: string;
+    startY: number;
+    active: boolean;
+    overId: string | null;
+  } | null>(null);
+  const suppressClickRef = useRef(false);
+  const sidebarRef = useRef<HTMLElement>(null);
   const toggleSidebar = () => {
     setSidebarCollapsed((prev) => {
       const next = !prev;
@@ -145,34 +212,129 @@ export function Layout() {
       return next;
     });
   };
-  const orderedDesktopNav = (() => {
-    const items = desktopNav();
-    if (!navOrder.length) return items;
-    const byId = new Map(items.map((item) => [item.id, item]));
-    const result: DesktopNavItem[] = [];
-    for (const id of navOrder) {
-      const found = byId.get(id);
-      if (found) {
-        result.push(found);
-        byId.delete(id);
+  const orderedDesktopNav = applyOrder(desktopNav(), navOrder);
+  const libraryItems = applyOrder(
+    [
+      { id: "starred", to: "/recordings?view=starred", icon: Star, label: t("Starred"), active: libraryView === "starred" },
+      { id: "trash", to: "/recordings?view=trash", icon: Trash2, label: t("Trash"), active: libraryView === "trash" },
+    ],
+    libraryOrder,
+  );
+  const orderedCollections = applyOrder(collections.slice(0, 30), collectionsOrder);
+  const commitReorderRef = useRef<(kind: "item" | "group", groupId: SidebarGroupId, sourceId: string, targetId: string) => void>(() => {});
+  useLayoutEffect(() => {
+    commitReorderRef.current = (kind, groupId, sourceId, targetId) => {
+      if (kind === "group") {
+        const next = moveInList(groupOrder, sourceId, targetId) as SidebarGroupId[] | null;
+        if (next) {
+          setGroupOrder(next);
+          saveOrder(SIDEBAR_GROUPS_KEY, next);
+        }
+        return;
       }
-    }
-    for (const remaining of byId.values()) result.push(remaining);
-    return result;
-  })();
-  const reorderNav = (sourceId: string, targetId: string) => {
-    if (!sourceId || sourceId === targetId) return;
-    const ids = orderedDesktopNav.map((item) => item.id);
-    const from = ids.indexOf(sourceId);
-    const to = ids.indexOf(targetId);
-    if (from === -1 || to === -1) return;
-    ids.splice(from, 1);
-    ids.splice(to, 0, sourceId);
-    setNavOrder(ids);
-    try {
-      localStorage.setItem(SIDEBAR_ORDER_KEY, JSON.stringify(ids));
-    } catch {
-      /* ignore unavailable storage */
+      if (groupId === "main") {
+        const next = moveInList(orderedDesktopNav.map((i) => i.id), sourceId, targetId);
+        if (next) {
+          setNavOrder(next);
+          saveOrder(SIDEBAR_ORDER_KEY, next);
+        }
+      } else if (groupId === "library") {
+        const next = moveInList(libraryItems.map((i) => i.id), sourceId, targetId);
+        if (next) {
+          setLibraryOrder(next);
+          saveOrder(SIDEBAR_LIBRARY_ORDER_KEY, next);
+        }
+      } else if (groupId === "collections") {
+        const next = moveInList(orderedCollections.map((c) => c.id), sourceId, targetId);
+        if (next) {
+          setCollectionsOrder(next);
+          saveOrder(SIDEBAR_COLLECTIONS_ORDER_KEY, next);
+        }
+      }
+    };
+  });
+  useEffect(() => {
+    const onPointerMove = (event: PointerEvent) => {
+      const current = pointerDragRef.current;
+      if (!current) return;
+      if (!current.active) {
+        if (Math.abs(event.clientY - current.startY) < 6) return;
+        current.active = true;
+        document.body.classList.add("is-reordering-sidebar");
+      }
+      event.preventDefault();
+      const root = sidebarRef.current;
+      if (!root) return;
+      const selector =
+        current.kind === "group"
+          ? "[data-sidebar-group]"
+          : `[data-sidebar-item-group="${current.groupId}"][data-sidebar-item-id]`;
+      const nodes = Array.from(root.querySelectorAll<HTMLElement>(selector));
+      let overId: string | null = null;
+      for (const node of nodes) {
+        const rect = node.getBoundingClientRect();
+        if (event.clientY >= rect.top && event.clientY <= rect.bottom) {
+          overId =
+            current.kind === "group"
+              ? node.dataset.sidebarGroup ?? null
+              : node.dataset.sidebarItemId ?? null;
+          break;
+        }
+      }
+      current.overId = overId && overId !== current.id ? overId : null;
+      setDragState({
+        kind: current.kind,
+        groupId: current.groupId,
+        id: current.id,
+        overId: current.overId,
+      });
+    };
+    const finishDrag = () => {
+      const current = pointerDragRef.current;
+      if (!current) return;
+      pointerDragRef.current = null;
+      document.body.classList.remove("is-reordering-sidebar");
+      if (current.active) {
+        suppressClickRef.current = true;
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 0);
+        if (current.overId && current.overId !== current.id) {
+          commitReorderRef.current(current.kind, current.groupId, current.id, current.overId);
+        }
+      }
+      setDragState(null);
+    };
+    window.addEventListener("pointermove", onPointerMove, { passive: false });
+    window.addEventListener("pointerup", finishDrag);
+    window.addEventListener("pointercancel", finishDrag);
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", finishDrag);
+      window.removeEventListener("pointercancel", finishDrag);
+      document.body.classList.remove("is-reordering-sidebar");
+    };
+  }, []);
+  const startPointerDrag = (
+    event: React.PointerEvent,
+    kind: "item" | "group",
+    groupId: SidebarGroupId,
+    id: string,
+  ) => {
+    if (event.button !== 0) return;
+    pointerDragRef.current = {
+      kind,
+      groupId,
+      id,
+      startY: event.clientY,
+      active: false,
+      overId: null,
+    };
+  };
+  const onSortableClick = (event: React.MouseEvent) => {
+    if (suppressClickRef.current) {
+      event.preventDefault();
+      event.stopPropagation();
     }
   };
   useEffect(() => {
@@ -254,6 +416,7 @@ export function Layout() {
       {!captureMode && <OnboardingGate />}
       <div className="app-shell">
         <aside
+          ref={sidebarRef}
           className={`desktop-sidebar ${sidebarCollapsed ? "is-collapsed" : ""}`}
           style={{ "--sidebar-width": `${sidebarPane.width}px` } as CSSProperties}
         >
@@ -274,107 +437,135 @@ export function Layout() {
               </button>
             </SidebarTip>
           </div>
-          <nav className="sidebar-nav" aria-label={t("Main navigation")}>
-            {orderedDesktopNav.map(({ id, to, icon: Icon, label, end }) => {
-              const isActive = end
-                ? location.pathname === to
-                : location.pathname === to || location.pathname.startsWith(`${to}/`);
-              const active = isActive && !(to === "/recordings" && libraryView);
+          <div className="sidebar-scroll">
+            {groupOrder.map((groupId) => {
+              if (groupId === "collections" && orderedCollections.length === 0) {
+                return null;
+              }
+              const groupDragging = dragState?.kind === "group" && dragState.id === groupId;
+              const groupOver = dragState?.kind === "group" && dragState.overId === groupId;
+              const groupTitle =
+                groupId === "main"
+                  ? t("Workspace")
+                  : groupId === "library"
+                    ? t("Library")
+                    : t("Collections");
+
               return (
-              <SidebarTip
-                key={id}
-                collapsed={sidebarCollapsed}
-                label={
-                  to === "/recordings" && recordingCount !== null
-                    ? `${label} (${recordingCount})`
-                    : label
-                }
-              >
-                <Link
-                  to={to}
-                  aria-current={active ? "page" : undefined}
-                  draggable
-                  onDragStart={(event) => {
-                    setDraggingId(id);
-                    event.dataTransfer.effectAllowed = "move";
-                    event.dataTransfer.setData("text/plain", id);
-                  }}
-                  onDragOver={(event) => {
-                    if (!draggingId || draggingId === id) return;
-                    event.preventDefault();
-                    event.dataTransfer.dropEffect = "move";
-                    if (dragOverId !== id) setDragOverId(id);
-                  }}
-                  onDragLeave={() => {
-                    if (dragOverId === id) setDragOverId(null);
-                  }}
-                  onDrop={(event) => {
-                    event.preventDefault();
-                    const sourceId = draggingId || event.dataTransfer.getData("text/plain");
-                    reorderNav(sourceId, id);
-                    setDraggingId(null);
-                    setDragOverId(null);
-                  }}
-                  onDragEnd={() => {
-                    setDraggingId(null);
-                    setDragOverId(null);
-                  }}
-                  className={`nav-item ${active ? "active" : ""} ${draggingId === id ? "is-dragging" : ""} ${dragOverId === id ? "is-drag-over" : ""}`}
+                <section
+                  key={groupId}
+                  data-sidebar-group={groupId}
+                  className={`sidebar-group ${groupDragging ? "is-dragging" : ""} ${groupOver ? "is-drag-over" : ""}`}
                 >
-                  <Icon aria-hidden="true" />
-                  <span>{label}</span>
-                  {to === "/recordings" && recordingCount !== null && (
-                    <small className="nav-count">{recordingCount}</small>
+                  <div
+                    className="sidebar-group-head"
+                    onPointerDown={(e) => startPointerDrag(e, "group", groupId, groupId)}
+                    title={t("Drag to reorder group")}
+                  >
+                    <GripVertical className="sidebar-grip" aria-hidden="true" />
+                    <span>{groupTitle}</span>
+                  </div>
+                  {groupId === "main" && (
+                    <nav className="sidebar-nav" aria-label={t("Main navigation")}>
+                      {orderedDesktopNav.map(({ id, to, icon: Icon, label, end }) => {
+                        const isActive = end
+                          ? location.pathname === to
+                          : location.pathname === to || location.pathname.startsWith(`${to}/`);
+                        const active = isActive && !(to === "/recordings" && libraryView);
+                        const isDragging = dragState?.kind === "item" && dragState.groupId === "main" && dragState.id === id;
+                        const isDragOver = dragState?.kind === "item" && dragState.groupId === "main" && dragState.overId === id;
+                        return (
+                          <SidebarTip
+                            key={id}
+                            collapsed={sidebarCollapsed}
+                            label={
+                              to === "/recordings" && recordingCount !== null
+                                ? `${label} (${recordingCount})`
+                                : label
+                            }
+                          >
+                            <Link
+                              to={to}
+                              draggable={false}
+                              data-sidebar-item-group="main"
+                              data-sidebar-item-id={id}
+                              aria-current={active ? "page" : undefined}
+                              onPointerDown={(e) => startPointerDrag(e, "item", "main", id)}
+                              onClick={onSortableClick}
+                              className={`nav-item ${active ? "active" : ""} ${isDragging ? "is-dragging" : ""} ${isDragOver ? "is-drag-over" : ""}`}
+                            >
+                              <Icon aria-hidden="true" />
+                              <span>{label}</span>
+                              {to === "/recordings" && recordingCount !== null && (
+                                <small className="nav-count">{recordingCount}</small>
+                              )}
+                            </Link>
+                          </SidebarTip>
+                        );
+                      })}
+                    </nav>
                   )}
-                </Link>
-              </SidebarTip>
+                  {groupId === "library" && (
+                    <nav className="sidebar-nav" aria-label={t("Library")}>
+                      {libraryItems.map(({ id, to, icon: Icon, label, active }) => {
+                        const isDragging = dragState?.kind === "item" && dragState.groupId === "library" && dragState.id === id;
+                        const isDragOver = dragState?.kind === "item" && dragState.groupId === "library" && dragState.overId === id;
+                        return (
+                          <SidebarTip key={id} collapsed={sidebarCollapsed} label={label}>
+                            <Link
+                              to={to}
+                              draggable={false}
+                              data-sidebar-item-group="library"
+                              data-sidebar-item-id={id}
+                              aria-current={active ? "page" : undefined}
+                              onPointerDown={(e) => startPointerDrag(e, "item", "library", id)}
+                              onClick={onSortableClick}
+                              className={`nav-item ${active ? "active" : ""} ${isDragging ? "is-dragging" : ""} ${isDragOver ? "is-drag-over" : ""}`}
+                            >
+                              <Icon aria-hidden="true" />
+                              <span>{label}</span>
+                            </Link>
+                          </SidebarTip>
+                        );
+                      })}
+                    </nav>
+                  )}
+                  {groupId === "collections" && (
+                    <nav className="sidebar-collections" aria-label={t("Recording collections")}>
+                      {orderedCollections.map((collection) => {
+                        const isDragging = dragState?.kind === "item" && dragState.groupId === "collections" && dragState.id === collection.id;
+                        const isDragOver = dragState?.kind === "item" && dragState.groupId === "collections" && dragState.overId === collection.id;
+                        return (
+                          <SidebarTip
+                            key={collection.id}
+                            collapsed={sidebarCollapsed}
+                            label={`${collection.name} (${collection.recordingCount})`}
+                          >
+                            <Link
+                              to={`/recordings?collection=${collection.id}`}
+                              draggable={false}
+                              data-sidebar-item-group="collections"
+                              data-sidebar-item-id={collection.id}
+                              aria-current={activeCollection === collection.id ? "page" : undefined}
+                              onPointerDown={(e) => startPointerDrag(e, "item", "collections", collection.id)}
+                              onClick={onSortableClick}
+                              className={`nav-item ${activeCollection === collection.id ? "active" : ""} ${isDragging ? "is-dragging" : ""} ${isDragOver ? "is-drag-over" : ""}`}
+                              title={sidebarCollapsed ? undefined : collection.name}
+                            >
+                              <Folder aria-hidden="true" />
+                              <span>{collection.name}</span>
+                              <small className="nav-count">{collection.recordingCount}</small>
+                            </Link>
+                          </SidebarTip>
+                        );
+                      })}
+                    </nav>
+                  )}
+                </section>
               );
             })}
-          </nav>
+          </div>
           <div className="sidebar-actions">
-            <SidebarTip collapsed={sidebarCollapsed} label={t("Starred")}>
-              <Link
-                to="/recordings?view=starred"
-                aria-current={libraryView === 'starred' ? 'page' : undefined}
-                className={`nav-item ${libraryView === "starred" ? "active" : ""}`}
-              >
-                <Star />
-                <span>{t("Starred")}</span>
-              </Link>
-            </SidebarTip>
-            <SidebarTip collapsed={sidebarCollapsed} label={t("Trash")}>
-              <Link
-                to="/recordings?view=trash"
-                aria-current={libraryView === 'trash' ? 'page' : undefined}
-                className={`nav-item ${libraryView === "trash" ? "active" : ""}`}
-              >
-                <Trash2 />
-                <span>{t("Trash")}</span>
-              </Link>
-            </SidebarTip>
-            {collections.length > 0 && (
-              <nav className="sidebar-collections" aria-label={t("Recording collections")}>
-                <small>{t("Collections")}</small>
-                {collections.slice(0, 30).map(collection => (
-                  <SidebarTip
-                    key={collection.id}
-                    collapsed={sidebarCollapsed}
-                    label={`${collection.name} (${collection.recordingCount})`}
-                  >
-                    <Link
-                      to={`/recordings?collection=${collection.id}`}
-                      aria-current={activeCollection === collection.id ? "page" : undefined}
-                      className={`nav-item ${activeCollection === collection.id ? "active" : ""}`}
-                      title={sidebarCollapsed ? undefined : collection.name}
-                    >
-                      <Folder />
-                      <span>{collection.name}</span>
-                      <small className="nav-count">{collection.recordingCount}</small>
-                    </Link>
-                  </SidebarTip>
-                ))}
-              </nav>
-            )}
             <div className="vault-state">
               <HardDrive />
               <span>

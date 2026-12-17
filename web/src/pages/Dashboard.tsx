@@ -15,8 +15,12 @@ import {
 } from "react-router-dom";
 import {
   AlertCircle,
+  ArrowDown,
+  ArrowUp,
   Bluetooth,
+  Columns3,
   FileAudio,
+  Folder,
   LayoutGrid,
   List,
   Loader2,
@@ -53,13 +57,99 @@ import { BatchTranscribe } from '@/components/BatchTranscribe'
 import { COLLECTIONS_EVENT, CollectionContextSubmenu, CollectionDropdownSubmenu, CollectionNameDialog } from '@/components/RecordingCollections'
 import { knowledgeApi, type RecordingCollection } from '@/lib/knowledge'
 
+type SortColumn = "title" | "collection" | "tags" | "date" | "duration";
+type SortDir = "asc" | "desc";
+type OptionalColumnId = "collection" | "tags" | "date" | "duration";
+type VisibleColumns = Record<OptionalColumnId, boolean>;
+
+const COLUMNS_STORAGE_KEY = "openplod.recordings.columns";
+const SORT_STORAGE_KEY = "openplod.recordings.sort";
+const DEFAULT_COLUMNS: VisibleColumns = {
+  collection: true,
+  tags: true,
+  date: true,
+  duration: true,
+};
+
+function loadVisibleColumns(): VisibleColumns {
+  try {
+    const raw = localStorage.getItem(COLUMNS_STORAGE_KEY);
+    if (!raw) return DEFAULT_COLUMNS;
+    const parsed = JSON.parse(raw) as Partial<VisibleColumns>;
+    return {
+      collection: typeof parsed.collection === "boolean" ? parsed.collection : true,
+      tags: typeof parsed.tags === "boolean" ? parsed.tags : true,
+      date: typeof parsed.date === "boolean" ? parsed.date : true,
+      duration: typeof parsed.duration === "boolean" ? parsed.duration : true,
+    };
+  } catch {
+    return DEFAULT_COLUMNS;
+  }
+}
+
+function loadSortState(): { column: SortColumn; dir: SortDir } {
+  try {
+    const raw = localStorage.getItem(SORT_STORAGE_KEY);
+    if (!raw) return { column: "date", dir: "desc" };
+    const parsed = JSON.parse(raw) as { column?: string; dir?: string };
+    const validCols: SortColumn[] = ["title", "collection", "tags", "date", "duration"];
+    const column = validCols.includes(parsed.column as SortColumn)
+      ? (parsed.column as SortColumn)
+      : "date";
+    const dir: SortDir = parsed.dir === "asc" ? "asc" : "desc";
+    return { column, dir };
+  } catch {
+    return { column: "date", dir: "desc" };
+  }
+}
+
 export function Dashboard() {
   const [recordings, setRecordings] = useState<Recording[]>([]),
     [loading, setLoading] = useState(true),
     [error, setError] = useState("");
   const [view, setView] = useState<"grid" | "list">("list"),
-    [sort, setSort] = useState("newest"),
+    [sortState, setSortState] = useState<{ column: SortColumn; dir: SortDir }>(loadSortState),
+    [visibleColumns, setVisibleColumns] = useState<VisibleColumns>(loadVisibleColumns),
     [status, setStatus] = useState("all");
+  const updateSort = (column: SortColumn, dir?: SortDir) => {
+    setSortState((prev) => {
+      const nextDir: SortDir =
+        dir ??
+        (prev.column === column
+          ? prev.dir === "asc"
+            ? "desc"
+            : "asc"
+          : column === "title" || column === "tags"
+            ? "asc"
+            : "desc");
+      const next = { column, dir: nextDir };
+      try {
+        localStorage.setItem(SORT_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        /* ignore unavailable storage */
+      }
+      return next;
+    });
+  };
+  const toggleColumn = (column: OptionalColumnId) => {
+    setVisibleColumns((prev) => {
+      const next = { ...prev, [column]: !prev[column] };
+      try {
+        localStorage.setItem(COLUMNS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        /* ignore unavailable storage */
+      }
+      return next;
+    });
+  };
+  const sortSelectValue =
+    sortState.column === "date" && sortState.dir === "desc"
+      ? "newest"
+      : sortState.column === "date" && sortState.dir === "asc"
+        ? "oldest"
+        : sortState.column === "title" && sortState.dir === "asc"
+          ? "title"
+          : `${sortState.column}:${sortState.dir}`;
   const [source, setSource] = useState("all"),
     [filtersOpen, setFiltersOpen] = useState(false),
     [query, setQuery] = useState(""),
@@ -178,6 +268,28 @@ export function Dashboard() {
       window.removeEventListener("plaud:sync-complete", load);
     };
   }, [load, invalidate]);
+  const collectionNamesById = useMemo(
+    () => new Map(collections.map((c) => [c.id, c.name])),
+    [collections],
+  );
+  const rowTagLabel = (row: Recording) => {
+    const custom = row.tags.filter((tag) => tag !== "Starred");
+    if (custom.length) return custom[0];
+    return row.sourceProvider === "plaud"
+      ? "Plaud"
+      : row.recordingType === "other"
+        ? t("Imported")
+        : row.recordingType;
+  };
+  const gridTemplateColumns = useMemo(() => {
+    const tracks = ["minmax(160px, 1fr)"];
+    if (visibleColumns.collection) tracks.push("34px");
+    if (visibleColumns.tags) tracks.push("minmax(72px, 0.5fr)");
+    if (visibleColumns.date) tracks.push("146px");
+    if (visibleColumns.duration) tracks.push("64px");
+    tracks.push("27px");
+    return tracks.join(" ");
+  }, [visibleColumns]);
   const search = useDeferredValue(query.toLocaleLowerCase());
   const filtered = useMemo(
     () =>
@@ -212,13 +324,34 @@ export function Dashboard() {
                 .includes(search))
           );
         })
-        .sort((a, b) =>
-          sort === "title"
-            ? a.title.localeCompare(b.title)
-            : (sort === "oldest" ? 1 : -1) *
-              (Date.parse(a.recordedAt) - Date.parse(b.recordedAt)),
-        ),
-    [recordings, source, starred, status, search, sort],
+        .sort((a, b) => {
+          const factor = sortState.dir === "asc" ? 1 : -1;
+          switch (sortState.column) {
+            case "title":
+              return factor * a.title.localeCompare(b.title);
+            case "collection": {
+              const aCount = a.collectionIds?.length ?? 0;
+              const bCount = b.collectionIds?.length ?? 0;
+              const aHas = aCount > 0 ? 1 : 0;
+              const bHas = bCount > 0 ? 1 : 0;
+              if (aHas !== bHas) return factor * (aHas - bHas);
+              if (aCount !== bCount) return factor * (aCount - bCount);
+              return Date.parse(b.recordedAt) - Date.parse(a.recordedAt);
+            }
+            case "tags": {
+              const cmp = rowTagLabel(a).localeCompare(rowTagLabel(b));
+              return cmp !== 0
+                ? factor * cmp
+                : Date.parse(b.recordedAt) - Date.parse(a.recordedAt);
+            }
+            case "duration":
+              return factor * ((a.duration || 0) - (b.duration || 0));
+            case "date":
+            default:
+              return factor * (Date.parse(a.recordedAt) - Date.parse(b.recordedAt));
+          }
+        }),
+    [recordings, source, starred, status, search, sortState],
   );
   const activeId =
     filtered.find((row) => row.id === selected)?.id || filtered[0]?.id;
@@ -396,13 +529,64 @@ export function Dashboard() {
               </button>
               <select
                 aria-label={t("Sort recordings")}
-                value={sort}
-                onChange={(e) => setSort(e.target.value)}
+                value={sortSelectValue}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === "newest") updateSort("date", "desc");
+                  else if (val === "oldest") updateSort("date", "asc");
+                  else if (val === "title") updateSort("title", "asc");
+                  else if (val === "collection:desc") updateSort("collection", "desc");
+                  else if (val === "duration:desc") updateSort("duration", "desc");
+                }}
               >
                 <option value="newest">{t("Newest first")}</option>
                 <option value="oldest">{t("Oldest first")}</option>
                 <option value="title">{t("Title A-Z")}</option>
+                <option value="collection:desc">{t("In collection first")}</option>
+                <option value="duration:desc">{t("Longest first")}</option>
+                {!["newest", "oldest", "title", "collection:desc", "duration:desc"].includes(sortSelectValue) && (
+                  <option value={sortSelectValue}>{t("Custom sort")}</option>
+                )}
               </select>
+              {view === "list" && (
+                <DropdownMenu.Root>
+                  <DropdownMenu.Trigger asChild>
+                    <button
+                      type="button"
+                      className="studio-control"
+                      title={t("Show or hide columns")}
+                      aria-label={t("Columns")}
+                    >
+                      <Columns3 />
+                      <span>{t("Columns")}</span>
+                    </button>
+                  </DropdownMenu.Trigger>
+                  <DropdownMenu.Portal>
+                    <DropdownMenu.Content className="action-menu" align="end" sideOffset={6}>
+                      {(
+                        [
+                          ["collection", t("Collection")],
+                          ["tags", t("Tags")],
+                          ["date", t("Date")],
+                          ["duration", t("Duration")],
+                        ] as const
+                      ).map(([colId, colLabel]) => (
+                        <DropdownMenu.CheckboxItem
+                          key={colId}
+                          checked={visibleColumns[colId]}
+                          onSelect={(e) => e.preventDefault()}
+                          onCheckedChange={() => toggleColumn(colId)}
+                        >
+                          <span className="menu-check-slot">
+                            {visibleColumns[colId] ? <Check /> : null}
+                          </span>
+                          {colLabel}
+                        </DropdownMenu.CheckboxItem>
+                      ))}
+                    </DropdownMenu.Content>
+                  </DropdownMenu.Portal>
+                </DropdownMenu.Root>
+              )}
               <div className="studio-view-toggle">
                 <button
                   aria-label={t("List view")}
@@ -463,8 +647,78 @@ export function Dashboard() {
           ) : (
             <div
               className={`studio-recordings ${view === "grid" ? "studio-grid" : ""}`}
+              style={
+                view === "list"
+                  ? ({ "--studio-row-columns": gridTemplateColumns } as CSSProperties)
+                  : undefined
+              }
             >
-              {filtered.map((row) => (
+              {view === "list" && (
+                <div className="studio-table-head" role="row">
+                  <button
+                    type="button"
+                    className={`studio-col-sort ${sortState.column === "title" ? "is-active" : ""}`}
+                    onClick={() => updateSort("title")}
+                  >
+                    <span>{t("Title")}</span>
+                    {sortState.column === "title" &&
+                      (sortState.dir === "asc" ? <ArrowUp /> : <ArrowDown />)}
+                  </button>
+                  {visibleColumns.collection && (
+                    <button
+                      type="button"
+                      className={`studio-col-sort is-center ${sortState.column === "collection" ? "is-active" : ""}`}
+                      onClick={() => updateSort("collection")}
+                      title={t("Collection")}
+                      aria-label={t("Sort by collection")}
+                    >
+                      <Folder />
+                      {sortState.column === "collection" &&
+                        (sortState.dir === "asc" ? <ArrowUp /> : <ArrowDown />)}
+                    </button>
+                  )}
+                  {visibleColumns.tags && (
+                    <button
+                      type="button"
+                      className={`studio-col-sort ${sortState.column === "tags" ? "is-active" : ""}`}
+                      onClick={() => updateSort("tags")}
+                    >
+                      <span>{t("Tags")}</span>
+                      {sortState.column === "tags" &&
+                        (sortState.dir === "asc" ? <ArrowUp /> : <ArrowDown />)}
+                    </button>
+                  )}
+                  {visibleColumns.date && (
+                    <button
+                      type="button"
+                      className={`studio-col-sort ${sortState.column === "date" ? "is-active" : ""}`}
+                      onClick={() => updateSort("date")}
+                    >
+                      <span>{t("Date")}</span>
+                      {sortState.column === "date" &&
+                        (sortState.dir === "asc" ? <ArrowUp /> : <ArrowDown />)}
+                    </button>
+                  )}
+                  {visibleColumns.duration && (
+                    <button
+                      type="button"
+                      className={`studio-col-sort is-right ${sortState.column === "duration" ? "is-active" : ""}`}
+                      onClick={() => updateSort("duration")}
+                    >
+                      <span>{t("Duration")}</span>
+                      {sortState.column === "duration" &&
+                        (sortState.dir === "asc" ? <ArrowUp /> : <ArrowDown />)}
+                    </button>
+                  )}
+                  <span aria-hidden="true" />
+                </div>
+              )}
+              {filtered.map((row) => {
+                const assignedNames = (row.collectionIds ?? [])
+                  .map((cid) => collectionNamesById.get(cid))
+                  .filter((name): name is string => Boolean(name));
+                const inCollection = (row.collectionIds?.length ?? 0) > 0;
+                return (
                 <ContextMenu.Root key={row.id}>
                 <ContextMenu.Trigger asChild disabled={retention === "trash"}>
                 <article
@@ -536,32 +790,59 @@ export function Dashboard() {
                       <strong>{row.title}</strong>
                     </button>
                   )}
-                  <div className="studio-row-tags">
-                    {(row.tags.filter((tag) => tag !== "Starred").length
-                      ? row.tags.filter((tag) => tag !== "Starred")
-                      : [
-                          row.sourceProvider === "plaud"
-                            ? "Plaud"
-                            : row.recordingType === 'other' ? t('Imported') : row.recordingType,
-                        ]
-                    )
-                      .slice(0, 2)
-                      .map((tag) => (
-                        <span key={tag}>{tag}</span>
-                      ))}
-                  </div>
-                  <time dateTime={row.recordedAt}>
-                    {formatDate(row.recordedAt, {
-                      month: "short",
-                      day: "numeric",
-                      year: "numeric",
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}
-                  </time>
-                  <span className="studio-row-duration">
-                    {formatDuration(row.duration)}
-                  </span>
+                  {(view === "grid" || visibleColumns.collection) && (
+                    <div
+                      className="studio-row-collection"
+                      title={
+                        inCollection
+                          ? assignedNames.length
+                            ? t("In collection: {names}", { names: assignedNames.join(", ") })
+                            : t("Assigned to a collection")
+                          : t("Not in a collection")
+                      }
+                    >
+                      <span
+                        className={`collection-dot ${inCollection ? "is-assigned" : ""}`}
+                        aria-label={
+                          inCollection
+                            ? t("Assigned to a collection")
+                            : t("Not in a collection")
+                        }
+                      />
+                    </div>
+                  )}
+                  {(view === "grid" || visibleColumns.tags) && (
+                    <div className="studio-row-tags">
+                      {(row.tags.filter((tag) => tag !== "Starred").length
+                        ? row.tags.filter((tag) => tag !== "Starred")
+                        : [
+                            row.sourceProvider === "plaud"
+                              ? "Plaud"
+                              : row.recordingType === 'other' ? t('Imported') : row.recordingType,
+                          ]
+                      )
+                        .slice(0, 2)
+                        .map((tag) => (
+                          <span key={tag}>{tag}</span>
+                        ))}
+                    </div>
+                  )}
+                  {(view === "grid" || visibleColumns.date) && (
+                    <time dateTime={row.recordedAt}>
+                      {formatDate(row.recordedAt, {
+                        month: "short",
+                        day: "numeric",
+                        year: "numeric",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </time>
+                  )}
+                  {(view === "grid" || visibleColumns.duration) && (
+                    <span className="studio-row-duration">
+                      {formatDuration(row.duration)}
+                    </span>
+                  )}
                   <div className="studio-row-actions">
                     {retention === "trash" ? (
                       <>
@@ -639,7 +920,8 @@ export function Dashboard() {
                   </ContextMenu.Content>
                 </ContextMenu.Portal>
                 </ContextMenu.Root>
-              ))}
+                );
+              })}
             </div>
           )}
           {more && (
