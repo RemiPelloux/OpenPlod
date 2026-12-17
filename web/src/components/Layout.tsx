@@ -274,7 +274,12 @@ export function Layout() {
             </SidebarTip>
           </div>
           <nav className="sidebar-nav" aria-label={t("Main navigation")}>
-            {orderedDesktopNav.map(({ id, to, icon: Icon, label, end }) => (
+            {orderedDesktopNav.map(({ id, to, icon: Icon, label, end }) => {
+              const isActive = end
+                ? location.pathname === to
+                : location.pathname === to || location.pathname.startsWith(`${to}/`);
+              const active = isActive && !(to === "/recordings" && libraryView);
+              return (
               <SidebarTip
                 key={id}
                 collapsed={sidebarCollapsed}
@@ -284,9 +289,9 @@ export function Layout() {
                     : label
                 }
               >
-                <NavLink
+                <Link
                   to={to}
-                  end={end}
+                  aria-current={active ? "page" : undefined}
                   draggable
                   onDragStart={(event) => {
                     setDraggingId(id);
@@ -313,18 +318,17 @@ export function Layout() {
                     setDraggingId(null);
                     setDragOverId(null);
                   }}
-                  className={({ isActive }) =>
-                    `nav-item ${isActive && !(to === "/recordings" && libraryView) ? "active" : ""} ${draggingId === id ? "is-dragging" : ""} ${dragOverId === id ? "is-drag-over" : ""}`
-                  }
+                  className={`nav-item ${active ? "active" : ""} ${draggingId === id ? "is-dragging" : ""} ${dragOverId === id ? "is-drag-over" : ""}`}
                 >
                   <Icon aria-hidden="true" />
                   <span>{label}</span>
                   {to === "/recordings" && recordingCount !== null && (
                     <small className="nav-count">{recordingCount}</small>
                   )}
-                </NavLink>
+                </Link>
               </SidebarTip>
-            ))}
+              );
+            })}
           </nav>
           <div className="sidebar-actions">
             <SidebarTip collapsed={sidebarCollapsed} label={t("Starred")}>

@@ -59,11 +59,13 @@
 .desktop-sidebar.is-collapsed .sidebar-nav,
 .desktop-sidebar.is-collapsed .sidebar-actions {
   padding: 6px 8px;
+  overflow-x: hidden;
 }
 .desktop-sidebar.is-collapsed .nav-item {
   justify-content: center;
   padding: 8px;
   gap: 0;
+  width: 100%;
 }
 .desktop-sidebar.is-collapsed .nav-item > span,
 .desktop-sidebar.is-collapsed .nav-count,
