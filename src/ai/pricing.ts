@@ -21,6 +21,7 @@ export const speechPrices: Record<SpeechProvider, Record<string, SpeechPrice>> =
   deepgram: { 'nova-2': { usdPerMinute: null, note: 'Plan- and add-on-dependent; not estimated.' }, 'nova-3': { usdPerMinute: null, note: 'Plan- and add-on-dependent; not estimated.' } },
   openai: { 'whisper-1': { usdPerMinute: 0.006 }, 'gpt-4o-transcribe': { usdPerMinute: 0.006, note: 'OpenAI documents this as an estimated per-minute cost of token billing.' }, 'gpt-4o-mini-transcribe': { usdPerMinute: 0.003, note: 'OpenAI documents this as an estimated per-minute cost of token billing.' } },
   assemblyai: { 'universal-2': { usdPerMinute: null, note: 'Tier- and add-on-dependent; not estimated.' } },
+  custom: {},
 };
 
 /** USD per million tokens. Models not listed (and every `null`) have an unknown price. */

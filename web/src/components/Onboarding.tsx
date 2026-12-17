@@ -18,6 +18,7 @@ const blurb = (): Record<SpeechProvider, string> => ({
   openai: t('Whisper and GPT-4o transcribe; accepts a context prompt.'),
   deepgram: t('Nova models with speaker labels and key terms.'),
   assemblyai: t('Universal model with speaker labels and word boost.'),
+  custom: t('Your own local or HTTPS OpenAI-compatible speech endpoint.'),
 })
 const message = (error: unknown) => error instanceof Error ? error.message : t('Something went wrong. Nothing was changed.')
 

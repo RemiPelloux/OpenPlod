@@ -27,10 +27,12 @@ export const speechCapabilities = {
     languages: { 'whisper-1': WHISPER_LANGUAGES, 'gpt-4o-transcribe': WHISPER_LANGUAGES, 'gpt-4o-mini-transcribe': WHISPER_LANGUAGES }, timestampGranularity: { 'whisper-1': 'segment', 'gpt-4o-transcribe': 'none', 'gpt-4o-mini-transcribe': 'none' } },
   assemblyai: { label: 'AssemblyAI', local: false, models: ['universal-2'], timestamps: true, diarization: true, vocabulary: true, prompt: false, maxBytes: 100_000_000, formats: ['wav', 'm4a', 'mp3', 'flac', 'ogg', 'webm', 'aac'], streaming: false,
     languages: { 'universal-2': null }, timestampGranularity: { 'universal-2': 'segment' } },
+  custom: { label: 'Custom endpoint', local: false, models: [], timestamps: true, diarization: true, vocabulary: true, prompt: true, maxBytes: null, formats: ['wav', 'm4a', 'mp3', 'mp4', 'mpeg', 'mpga', 'flac', 'ogg', 'webm', 'aac'], streaming: false,
+    languages: {}, timestampGranularity: {} },
 } satisfies Record<SpeechProvider, { models: string[]; languages: Record<string, readonly string[] | null>; timestampGranularity: Record<string, TimestampGranularity>; maxBytes: number | null } & Record<string, unknown>>;
 
 /** The model a provider runs when none is chosen. */
-export const defaultSpeechModel = (provider: SpeechProvider) => speechCapabilities[provider].models[0];
+export const defaultSpeechModel = (provider: SpeechProvider) => speechCapabilities[provider].models[0] ?? '';
 /** Documented languages for a model, or null when unknown. */
 export function speechLanguages(provider: SpeechProvider, model?: string | null): readonly string[] | null {
   return (speechCapabilities[provider].languages as Record<string, readonly string[] | null>)[model || defaultSpeechModel(provider)] ?? null;
@@ -42,7 +44,7 @@ export function timestampGranularity(provider: SpeechProvider, model?: string | 
 
 export function validateSpeechOptions(provider: SpeechProvider, options: { model?: string; diarize?: boolean; vocabulary?: string[]; prompt?: string; language?: string }): void {
   const capabilities = speechCapabilities[provider];
-  if (options.model && !(capabilities.models as readonly string[]).includes(options.model)) throw new Error(`Unsupported ${provider} transcription model.`);
+  if (options.model && capabilities.models.length > 0 && !(capabilities.models as readonly string[]).includes(options.model)) throw new Error(`Unsupported ${provider} transcription model.`);
   if (options.diarize && !capabilities.diarization) throw new Error(`${provider} does not support speaker labels in this adapter.`);
   if (options.vocabulary?.length && !capabilities.vocabulary) throw new Error(`${provider} does not support vocabulary hints in this adapter.`);
   if (options.prompt?.trim() && !capabilities.prompt) throw new Error(`${provider} does not accept a context prompt in this adapter.`);

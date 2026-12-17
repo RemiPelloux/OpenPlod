@@ -352,4 +352,9 @@ export const workspace: Record<string, string> = {
   'Open recording': 'Ouvrir l’enregistrement',
   '{count} word': '{count} mot',
   '{count} words': '{count} mots',
+  '{count} model loaded from endpoint': '{count} modèle chargé depuis le point de terminaison',
+  '{count} models loaded from endpoint': '{count} modèles chargés depuis le point de terminaison',
+  'Select endpoint model': 'Sélectionner un modèle du point de terminaison',
+  'Load models': 'Charger les modèles',
+  'Your own local or HTTPS OpenAI-compatible speech endpoint.': 'Votre propre point de terminaison vocal local ou HTTPS compatible OpenAI.',
 }

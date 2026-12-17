@@ -42,6 +42,29 @@ export function createAiSettingsApi(database: Database, fetcher: typeof fetch = 
     try { return c.json({ success: true, data: await installedOllamaModels(fetcher) }); }
     catch { return c.json({ success: false, error: 'Local Ollama is unavailable. Start Ollama on this computer.' }, 503); }
   });
+  /** List models exposed by a configured or candidate OpenAI-compatible custom endpoint. */
+  app.get('/custom-models', async c => {
+    const config = readAiConfig(database);
+    const candidate = (c.req.query('baseUrl') || config.customBaseUrl || '').trim();
+    if (!candidate) return c.json({ success: false, error: 'Enter a custom endpoint URL first.' }, 400);
+    let endpoint: { base: string; loopback: boolean };
+    try { endpoint = customEndpoint(candidate); }
+    catch (error) { return c.json({ success: false, error: (error as Error).message }, 400); }
+    if (config.privacyMode === 'local-only' && !endpoint.loopback) {
+      return c.json({ success: false, error: 'Local-only mode blocks non-local endpoints.' }, 403);
+    }
+    try {
+      const key = credential(database, 'custom');
+      const headers: Record<string, string> = key ? { Authorization: `Bearer ${key}` } : {};
+      const response = await fetcher(`${endpoint.base}/models`, { headers, redirect: 'error', signal: AbortSignal.timeout(5000) });
+      if (!response.ok) return c.json({ success: false, error: `Endpoint returned HTTP ${response.status}.` }, 503);
+      const payload = await response.json() as { data?: Array<{ id?: unknown }> };
+      const ids = [...new Set((Array.isArray(payload?.data) ? payload.data : []).map(item => (typeof item?.id === 'string' ? item.id.trim() : '')).filter(Boolean))].sort();
+      return c.json({ success: true, data: ids });
+    } catch {
+      return c.json({ success: false, error: 'Could not load models from this endpoint.' }, 503);
+    }
+  });
   /** A local model's context window (AI-13). `null` means Ollama did not report one. */
   app.get('/ollama-context', async c => {
     const model = z.string().trim().min(1).max(120).regex(/^[a-zA-Z0-9_.:/-]+$/).safeParse(c.req.query('model'));
