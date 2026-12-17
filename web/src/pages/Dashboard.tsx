@@ -147,7 +147,78 @@ export function Dashboard() {
     [visibleColumns, setVisibleColumns] = useState<VisibleColumns>(loadVisibleColumns),
     [columnWidths, setColumnWidths] = useState<ColumnWidths>(loadColumnWidths),
     [resizingCol, setResizingCol] = useState<OptionalColumnId | null>(null),
+    [dragGhost, setDragGhost] = useState<{ title: string; x: number; y: number; targetName: string | null } | null>(null),
     [status, setStatus] = useState("all");
+  const suppressRowClickRef = useRef(false);
+  const startRecordingDrag = (event: React.PointerEvent, row: Recording) => {
+    if (event.button !== 0 || retention !== "active" || renamingId) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest("input, select, .studio-row-actions")) return;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    let active = false;
+    let hoveredEl: HTMLElement | null = null;
+    let hoveredCollectionId: string | null = null;
+
+    const clearHover = () => {
+      if (hoveredEl) {
+        hoveredEl.classList.remove("is-drop-target");
+        hoveredEl = null;
+      }
+      hoveredCollectionId = null;
+    };
+
+    const onMove = (e: PointerEvent) => {
+      if (!active) {
+        if (Math.hypot(e.clientX - startX, e.clientY - startY) < 8) return;
+        active = true;
+        document.body.classList.add("is-dragging-recording");
+      }
+      e.preventDefault();
+      const under = document.elementsFromPoint(e.clientX, e.clientY);
+      const collectionEl = under.find(
+        (el): el is HTMLElement => el instanceof HTMLElement && Boolean(el.dataset.sidebarCollectionId),
+      ) ?? null;
+      if (collectionEl !== hoveredEl) {
+        clearHover();
+        if (collectionEl) {
+          collectionEl.classList.add("is-drop-target");
+          hoveredEl = collectionEl;
+          hoveredCollectionId = collectionEl.dataset.sidebarCollectionId ?? null;
+        }
+      }
+      const targetName = hoveredCollectionId
+        ? collections.find((c) => c.id === hoveredCollectionId)?.name ?? null
+        : null;
+      setDragGhost({ title: row.title, x: e.clientX, y: e.clientY, targetName });
+    };
+
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      const droppedCollectionId = hoveredCollectionId;
+      clearHover();
+      document.body.classList.remove("is-dragging-recording");
+      setDragGhost(null);
+      if (active) {
+        suppressRowClickRef.current = true;
+        window.setTimeout(() => {
+          suppressRowClickRef.current = false;
+        }, 0);
+        if (droppedCollectionId) {
+          const targetCol = collections.find((c) => c.id === droppedCollectionId);
+          if (targetCol && !(row.collectionIds ?? []).includes(targetCol.id)) {
+            void toggleCollection(row, targetCol, true);
+          }
+        }
+      }
+    };
+
+    window.addEventListener("pointermove", onMove, { passive: false });
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
   const startColumnResize = (event: React.PointerEvent, col: OptionalColumnId) => {
     if (event.button !== 0) return;
     event.preventDefault();
@@ -849,6 +920,7 @@ export function Dashboard() {
                 <ContextMenu.Trigger asChild disabled={retention === "trash"}>
                 <article
                   data-recording-id={row.id}
+                  onPointerDown={(e) => startRecordingDrag(e, row)}
                   className={`studio-recording ${activeId === row.id && retention === "active" ? "selected" : ""}`}
                 >
                   {renamingId === row.id ? (
@@ -890,7 +962,10 @@ export function Dashboard() {
                     <button
                       id={`recording-open-${row.id}`}
                       className="studio-row-main"
-                      onClick={() => choose(row.id)}
+                      onClick={() => {
+                        if (suppressRowClickRef.current) return;
+                        choose(row.id);
+                      }}
                       onDoubleClick={(e) => {
                         if (retention === "active") {
                           e.preventDefault();
@@ -1156,6 +1231,19 @@ export function Dashboard() {
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
+      {dragGhost && (
+        <div
+          className={`recording-drag-ghost ${dragGhost.targetName ? "has-target" : ""}`}
+          style={{ left: `${dragGhost.x + 14}px`, top: `${dragGhost.y + 14}px` }}
+          aria-hidden="true"
+        >
+          <Folder />
+          <span className="recording-drag-ghost-title">{dragGhost.title}</span>
+          {dragGhost.targetName && (
+            <span className="recording-drag-ghost-target">→ {dragGhost.targetName}</span>
+          )}
+        </div>
+      )}
     </div>
   );
 }

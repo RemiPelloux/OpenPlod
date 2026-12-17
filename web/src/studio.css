@@ -721,6 +721,51 @@ body.is-resizing-columns {
   user-select: none;
   cursor: col-resize;
 }
+body.is-dragging-recording {
+  user-select: none;
+  cursor: grabbing;
+}
+.nav-item.is-drop-target {
+  background: color-mix(in srgb, var(--primary, #3b82f6) 18%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--primary, #3b82f6);
+  color: var(--foreground);
+}
+.recording-drag-ghost {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 320px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  font-size: 12px;
+  font-weight: 500;
+}
+.recording-drag-ghost.has-target {
+  border-color: var(--primary, #3b82f6);
+}
+.recording-drag-ghost svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--primary, #3b82f6);
+}
+.recording-drag-ghost-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recording-drag-ghost-target {
+  flex: none;
+  font-weight: 600;
+  color: var(--primary, #3b82f6);
+}
 .studio-col-sort {
   display: inline-flex;
   align-items: center;

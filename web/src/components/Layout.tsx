@@ -546,6 +546,7 @@ export function Layout() {
                               draggable={false}
                               data-sidebar-item-group="collections"
                               data-sidebar-item-id={collection.id}
+                              data-sidebar-collection-id={collection.id}
                               aria-current={activeCollection === collection.id ? "page" : undefined}
                               onPointerDown={(e) => startPointerDrag(e, "item", "collections", collection.id)}
                               onClick={onSortableClick}
