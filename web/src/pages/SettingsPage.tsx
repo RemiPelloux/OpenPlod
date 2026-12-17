@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { Save, Loader2, AlertCircle, Smartphone, Rocket, FolderOpen } from "@/components/icons"
-import { invoke } from '@tauri-apps/api/core'
+import { Save, Loader2, AlertCircle, Smartphone, Rocket } from "@/components/icons"
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
@@ -155,30 +154,11 @@ export function SettingsPage() {
         <CardContent className="space-y-4">
           <div className="space-y-2">
             <label htmlFor="settings-sync-folder" className="text-sm font-medium">{t('Plaud Sync Folder')}</label>
-            <div className="flex items-center gap-2">
-              <Input
-                id="settings-sync-folder"
-                value={settings.syncFolderPath}
-                onChange={e => update({ syncFolderPath: e.target.value })}
-              />
-              {runtime.mode === 'desktop' && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={async () => {
-                    try {
-                      const folder = await invoke<string | null>('pick_export_folder')
-                      if (folder) update({ syncFolderPath: folder })
-                    } catch (e) {
-                      setError(e instanceof Error ? e.message : String(e))
-                    }
-                  }}
-                >
-                  <FolderOpen />
-                  {t('Choose folder')}
-                </Button>
-              )}
-            </div>
+            <Input
+              id="settings-sync-folder"
+              value={settings.syncFolderPath}
+              onChange={e => update({ syncFolderPath: e.target.value })}
+            />
             <p className="text-xs text-muted-foreground">{t('Path to your PlaudSync folder on this machine')}</p>
           </div>
         </CardContent>

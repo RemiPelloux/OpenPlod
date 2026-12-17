@@ -78,17 +78,8 @@ app.get('/', async (c) => {
     if (type) conditions.push(eq(recordings.recordingType, type));
     if (search) conditions.push(like(recordings.originalFilename, `%${search}%`));
     conditions.push(eq(recordings.retentionState, retention));
-    // KB-01: recordings in one collection (including its subfolders).
-    if (collection) {
-      conditions.push(sql`${recordings.id} IN (
-        WITH RECURSIVE tree(id) AS (
-          SELECT ${collection}
-          UNION ALL
-          SELECT c.id FROM recording_collections c JOIN tree t ON c.parent_id = t.id
-        )
-        SELECT recording_id FROM recording_collection_items WHERE collection_id IN (SELECT id FROM tree)
-      )`);
-    }
+    // KB-01: recordings in one collection.
+    if (collection) conditions.push(sql`${recordings.id} IN (SELECT recording_id FROM recording_collection_items WHERE collection_id = ${collection})`);
 
     const where = conditions.length > 0 ? and(...conditions) : undefined;
 

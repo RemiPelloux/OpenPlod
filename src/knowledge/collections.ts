@@ -7,12 +7,12 @@ import type { RecordingCollection, RecordingCollectionDetail } from './types';
 const fail = (status: OrganizerError['status'], code: string, message: string): never => { throw new OrganizerError(status, code, message); };
 const collectionName = z.string().trim().min(1).max(80).refine(value => !/[\x00-\x1f]/.test(value), 'Use a collection name without control characters');
 const description = z.string().trim().max(500).refine(value => !value.includes('\0'), 'Use plain text');
-export const createCollectionSchema = z.object({ name: collectionName, description: description.default(''), parentId: identifier.nullable().optional().default(null) }).strict();
-export const updateCollectionSchema = z.object({ name: collectionName.optional(), description: description.optional(), parentId: identifier.nullable().optional(), revision }).strict();
+export const createCollectionSchema = z.object({ name: collectionName, description: description.default('') }).strict();
+export const updateCollectionSchema = z.object({ name: collectionName.optional(), description: description.optional(), revision }).strict();
 export const collectionMembershipSchema = z.object({ recordingIds: z.array(identifier).min(1).max(500), revision }).strict();
 export const COLLECTION_LIMIT = 500;
 
-const columns = `c.id, c.name, c.description, c.revision, c.parent_id AS parentId, c.created_at AS createdAt, c.updated_at AS updatedAt,
+const columns = `c.id, c.name, c.description, c.revision, c.created_at AS createdAt, c.updated_at AS updatedAt,
   (SELECT count(*) FROM recording_collection_items i JOIN recordings r ON r.id=i.recording_id
     WHERE i.collection_id=c.id AND r.retention_state='active') AS recordingCount`;
 
@@ -52,30 +52,9 @@ export class RecordingCollections {
     return result;
   }
 
-  private unique(name: string, parentId: string | null, self = '') {
-    if (this.database.query("SELECT id FROM recording_collections WHERE COALESCE(parent_id, '')=COALESCE(?, '') AND name=? COLLATE NOCASE AND id<>?").get(parentId, name, self))
+  private unique(name: string, self = '') {
+    if (this.database.query('SELECT id FROM recording_collections WHERE name=? COLLATE NOCASE AND id<>?').get(name, self))
       fail(409, 'collection_exists', 'A collection with that name already exists.');
-  }
-
-  private assertValidParent(parentId: string | null, selfId?: string) {
-    if (!parentId) return;
-    if (selfId && parentId === selfId) {
-      fail(400, 'collection_cycle', 'A collection cannot be moved inside itself.');
-    }
-    this.row(parentId);
-    if (selfId) {
-      const descendants = this.database.query(`
-        WITH RECURSIVE tree(id) AS (
-          SELECT id FROM recording_collections WHERE parent_id = ?
-          UNION ALL
-          SELECT c.id FROM recording_collections c JOIN tree t ON c.parent_id = t.id
-        )
-        SELECT id FROM tree WHERE id = ?
-      `).get(selfId, parentId);
-      if (descendants) {
-        fail(400, 'collection_cycle', 'A collection cannot be moved inside one of its subfolders.');
-      }
-    }
   }
 
   private checkRevision(current: number, expected: number) {
@@ -87,11 +66,9 @@ export class RecordingCollections {
     return this.database.transaction(() => {
       if ((this.database.query('SELECT count(*) AS count FROM recording_collections').get() as { count: number }).count >= COLLECTION_LIMIT)
         fail(400, 'collection_limit', `The collection limit is ${COLLECTION_LIMIT}.`);
-      const parentId = data.parentId ?? null;
-      this.assertValidParent(parentId);
-      this.unique(data.name, parentId);
+      this.unique(data.name);
       const id = crypto.randomUUID(), now = new Date().toISOString();
-      this.database.query('INSERT INTO recording_collections(id, name, description, parent_id, created_at, updated_at) VALUES(?,?,?,?,?,?)').run(id, data.name, data.description, parentId, now, now);
+      this.database.query('INSERT INTO recording_collections(id, name, description, created_at, updated_at) VALUES(?,?,?,?,?)').run(id, data.name, data.description, now, now);
       return this.row(id);
     })();
   }
@@ -101,19 +78,16 @@ export class RecordingCollections {
     return this.database.transaction(() => {
       const current = this.row(id); this.checkRevision(current.revision, data.revision);
       const name = data.name ?? current.name, text = data.description ?? current.description;
-      const parentId = data.parentId === undefined ? current.parentId : data.parentId;
-      this.assertValidParent(parentId, current.id);
-      this.unique(name, parentId, current.id);
-      this.database.query('UPDATE recording_collections SET name=?, description=?, parent_id=?, revision=revision+1, updated_at=? WHERE id=?').run(name, text, parentId, new Date().toISOString(), current.id);
+      this.unique(name, current.id);
+      this.database.query('UPDATE recording_collections SET name=?, description=?, revision=revision+1, updated_at=? WHERE id=?').run(name, text, new Date().toISOString(), current.id);
       return this.row(current.id);
     })();
   }
 
-  /** Deletes the collection only; its recordings are untouched and subfolders move up one level. */
+  /** Deletes the collection only; its recordings are untouched. */
   delete(id: string, expected: number) {
     this.database.transaction(() => {
       const current = this.row(id); this.checkRevision(current.revision, revision.parse(expected));
-      this.database.query('UPDATE recording_collections SET parent_id=? WHERE parent_id=?').run(current.parentId, current.id);
       this.database.query('DELETE FROM recording_collection_items WHERE collection_id=?').run(current.id);
       this.database.query('DELETE FROM recording_collections WHERE id=?').run(current.id);
     })();

@@ -3,8 +3,6 @@ use tauri::Manager;
 mod plaud;
 #[cfg(desktop)]
 mod desktop_exports;
-#[cfg(desktop)]
-mod window_state;
 
 #[cfg(desktop)]
 use std::{fs, net::UdpSocket, path::PathBuf};
@@ -36,21 +34,6 @@ struct SidecarState(Mutex<Option<CommandChild>>);
 #[tauri::command]
 fn runtime_info(info: tauri::State<'_, RuntimeInfo>) -> RuntimeInfo {
   info.inner().clone()
-}
-
-#[cfg(desktop)]
-#[tauri::command]
-fn open_external_url(url: String) -> Result<(), String> {
-  if !url.starts_with("https://") || url.chars().any(|c| c.is_control()) {
-    return Err("Only HTTPS URLs can be opened externally.".to_string());
-  }
-  #[cfg(target_os = "macos")]
-  let status = std::process::Command::new("open").arg(&url).spawn();
-  #[cfg(target_os = "linux")]
-  let status = std::process::Command::new("xdg-open").arg(&url).spawn();
-  #[cfg(target_os = "windows")]
-  let status = std::process::Command::new("cmd").args(["/C", "start", "", &url]).spawn();
-  status.map(|_| ()).map_err(|e| format!("Failed to open URL: {e}"))
 }
 
 #[cfg(desktop)]
@@ -156,10 +139,7 @@ pub fn run() {
     .plugin(tauri_plugin_shell::init())
     .setup(|app| {
       #[cfg(desktop)]
-      {
-        start_service(app)?;
-        window_state::restore_main_window(app);
-      }
+      start_service(app)?;
 
       #[cfg(mobile)]
       app.manage(RuntimeInfo {
@@ -174,24 +154,11 @@ pub fn run() {
 
   // REL-07: update checks verify the release signature against the build-time public key.
   #[cfg(desktop)]
-  let builder = builder
-    .plugin(tauri_plugin_updater::Builder::new().build())
-    .on_window_event(|window, event| {
-      if matches!(
-        event,
-        tauri::WindowEvent::Resized(_)
-          | tauri::WindowEvent::Moved(_)
-          | tauri::WindowEvent::CloseRequested { .. }
-      ) {
-        if let Some(webview) = window.app_handle().get_webview_window(window.label()) {
-          window_state::save_window(&webview);
-        }
-      }
-    });
+  let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
 
   #[cfg(desktop)]
   let builder = builder.invoke_handler(tauri::generate_handler![
-    runtime_info, open_external_url, plaud::plaud_command, desktop_exports::export_document, desktop_exports::export_audio,
+    runtime_info, plaud::plaud_command, desktop_exports::export_document, desktop_exports::export_audio,
     desktop_exports::pick_export_folder
   ]);
   #[cfg(mobile)]
@@ -203,9 +170,6 @@ pub fn run() {
     .run(|_app_handle, _event| {
       #[cfg(desktop)]
       if matches!(_event, RunEvent::Exit | RunEvent::ExitRequested { .. }) {
-        if let Some(window) = _app_handle.get_webview_window("main") {
-          window_state::save_window(&window);
-        }
         if let Some(state) = _app_handle.try_state::<SidecarState>() {
           if let Ok(mut child) = state.0.lock() {
             if let Some(child) = child.take() {

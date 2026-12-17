@@ -16,9 +16,9 @@ export function initializeKnowledge(database: Database) {
   database.exec(`
     CREATE TABLE IF NOT EXISTS recording_collections (
       id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 1,
-      parent_id TEXT REFERENCES recording_collections(id) ON DELETE SET NULL,
       created_at TEXT NOT NULL, updated_at TEXT NOT NULL
     );
+    CREATE UNIQUE INDEX IF NOT EXISTS recording_collections_name ON recording_collections(name COLLATE NOCASE);
     CREATE TABLE IF NOT EXISTS recording_collection_items (
       collection_id TEXT NOT NULL REFERENCES recording_collections(id) ON DELETE CASCADE, recording_id TEXT NOT NULL, added_at TEXT NOT NULL,
       PRIMARY KEY(collection_id, recording_id)
@@ -55,15 +55,6 @@ export function initializeKnowledge(database: Database) {
       DELETE FROM knowledge_vectors WHERE passage_id = old.id;
     END;
 
-  `);
-  const collectionColumns = database.query('PRAGMA table_info(recording_collections)').all() as Array<{ name: string }>;
-  if (!collectionColumns.some(col => col.name === 'parent_id')) {
-    database.exec('ALTER TABLE recording_collections ADD COLUMN parent_id TEXT REFERENCES recording_collections(id) ON DELETE SET NULL');
-  }
-  database.exec(`
-    DROP INDEX IF EXISTS recording_collections_name;
-    CREATE UNIQUE INDEX IF NOT EXISTS recording_collections_sibling_name ON recording_collections(COALESCE(parent_id, ''), name COLLATE NOCASE);
-    CREATE INDEX IF NOT EXISTS recording_collections_parent ON recording_collections(parent_id);
   `);
   const forget = (where: string) => `DELETE FROM knowledge_passages WHERE ${where}; DELETE FROM knowledge_sources WHERE source_key = `;
   if (hasTable(database, 'recordings')) database.exec(`

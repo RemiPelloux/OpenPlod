@@ -67,21 +67,3 @@ test('collections HTTP contract and re-initialization are safe', async () => {
   expect((await app.request(`/collections/${crypto.randomUUID()}`)).status).toBe(404);
   expect(database.query('SELECT count(*) AS count FROM recordings').get()).toEqual({ count: 1 });
 });
-
-test('nested sub-collections enforce sibling uniqueness, block cycles, and promote children on delete', () => {
-  const clients = collections.create({ name: 'Clients' });
-  const internal = collections.create({ name: 'Internal' });
-  const clients2026 = collections.create({ name: '2026', parentId: clients.id });
-  // Same subfolder name under a different parent is allowed.
-  const internal2026 = collections.create({ name: '2026', parentId: internal.id });
-  expect(clients2026.parentId).toBe(clients.id);
-  expect(internal2026.parentId).toBe(internal.id);
-  // Duplicate sibling name under same parent is rejected.
-  expect(() => collections.create({ name: '2026', parentId: clients.id })).toThrow(/already exists/i);
-  // Moving a parent inside its own child is rejected.
-  expect(() => collections.update(clients.id, { parentId: clients2026.id, revision: clients.revision })).toThrow(/subfolder/i);
-  // Deleting parent promotes child up to root rather than losing it.
-  collections.delete(clients.id, clients.revision);
-  const remaining = collections.list().find(c => c.id === clients2026.id);
-  expect(remaining?.parentId).toBeNull();
-});
