@@ -5,7 +5,8 @@ import type { estimateRecordings, monthToDate } from '../../../src/ai/spending'
 import { apiUrl, authenticatedHeaders } from './runtime'
 import type { TranscriptionProfile, ProfilePreset, ProfileInput } from '../../../src/ai/transcription-profiles'
 import type { OnboardingStatus } from '../../../src/api/onboarding'
-export type { AiConfig, SpeechProvider, TextProvider, TranscriptionProfile, ProfilePreset, ProfileInput, OnboardingStatus }
+import type { LocalEndpointStatus } from '../../../src/api/ai-settings'
+export type { AiConfig, SpeechProvider, TextProvider, TranscriptionProfile, ProfilePreset, ProfileInput, OnboardingStatus, LocalEndpointStatus }
 export type TextCapability = { defaultModel: string | null; local: boolean; requiresKey: boolean }
 export type AiSettings = AiConfig & {
   credentials: Record<string, boolean>; capabilities: typeof speechCapabilities
@@ -28,6 +29,8 @@ export const aiSettingsApi = {
   save: (settings: AiConfig, credentials: Record<string, string>) => request('/ai-settings', 'PUT', { ...settings, credentials }),
   check: (provider: string) => request(`/ai-settings/check/${provider}`, 'POST'),
   models: () => request<string[]>('/ai-settings/ollama-models'),
+  localEndpoints: () => request<LocalEndpointStatus[]>('/ai-settings/local-endpoints'),
+  customModels: (baseUrl?: string) => request<string[]>(`/ai-settings/custom-models${baseUrl ? `?baseUrl=${encodeURIComponent(baseUrl)}` : ''}`),
   jobs: () => request<ProcessingJob[]>('/jobs'),
   cancel: (id: string) => request(`/jobs/${id}/cancel`, 'POST'),
   resume: (id: string) => request(`/jobs/${id}/resume`, 'POST'),
