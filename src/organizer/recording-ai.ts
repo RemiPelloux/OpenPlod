@@ -87,6 +87,20 @@ function compactChunks(raw: Array<{ text: string; start: number | null }>): Arra
   return bundled;
 }
 
+function resolveExactQuote(sourceText: string, quote: string): string | null {
+  if (sourceText.includes(quote)) return quote;
+  const trimmed = quote.replace(/^["""'„“‚‘\s…]+|["""'„“‚‘\s…]+$/g, '').trim();
+  if (trimmed.length >= 6 && sourceText.includes(trimmed)) return trimmed;
+  // Match across whitespace differences (newlines/multiple spaces) and return the exact original slice.
+  const tokens = trimmed.split(/\s+/).filter(Boolean);
+  if (tokens.length >= 2) {
+    const pattern = tokens.map(tok => tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
+    const match = sourceText.match(new RegExp(pattern));
+    if (match?.[0]) return match[0];
+  }
+  return null;
+}
+
 function batchSources(sources: AiSource[], maxBytes = MAX_CHUNK_BATCH_BYTES): AiSource[][] {
   const batches: AiSource[][] = [];
   let current: AiSource[] = [];
@@ -390,12 +404,29 @@ export class RecordingAi {
       const answer = z.object({ answer: z.string().trim().min(1).max(40000), citations: z.array(z.object({ sourceId: z.string(), quote: z.string().min(1).max(4000) })).max(100) }).parse(raw);
       answer.answer = normalizeSourceReferences(answer.answer);
       await step('citations');
-      for (const citation of answer.citations) {
-        const source = sources.find(s => s.id === citation.sourceId);
-        if (!source || !source.text.includes(citation.quote)) failure(503, 'invalid_citation', 'AI returned a citation that does not match the transcript. Answer not saved.');
+      if (needsChunking) {
+        // In chunked map-reduce mode, keep every verified citation and drop any slightly paraphrased
+        // or dangling references instead of discarding a completed multi-chunk synthesis.
+        const validCitations: Array<{ sourceId: string; quote: string }> = [];
+        for (const citation of answer.citations) {
+          const source = sources.find(s => s.id === citation.sourceId);
+          const exact = source ? resolveExactQuote(source.text, citation.quote) : null;
+          if (exact) validCitations.push({ sourceId: citation.sourceId, quote: exact });
+        }
+        const validIds = new Set(validCitations.map(c => c.sourceId));
+        answer.answer = answer.answer.replace(/\s*\[(S\d+)\]/g, (full, ref: string) => (validIds.has(ref) ? full : ''));
+        const remainingRefs = new Set([...answer.answer.matchAll(/\[(S\d+)\]/g)].map(m => m[1]));
+        answer.citations = validCitations.filter(c => remainingRefs.has(c.sourceId));
+      } else {
+        for (const citation of answer.citations) {
+          const source = sources.find(s => s.id === citation.sourceId);
+          const exact = source ? resolveExactQuote(source.text, citation.quote) : null;
+          if (!exact) return failure(503, 'invalid_citation', 'AI returned a citation that does not match the transcript. Answer not saved.');
+          citation.quote = exact;
+        }
+        const refs = [...answer.answer.matchAll(/\[(S\d+)\]/g)].map(m => m[1]);
+        if (refs.some(ref => !answer.citations.some(c => c.sourceId === ref)) || answer.citations.some(c => !refs.includes(c.sourceId))) failure(503, 'invalid_reference', 'AI returned inconsistent source references. Answer not saved.');
       }
-      const refs = [...answer.answer.matchAll(/\[(S\d+)\]/g)].map(m => m[1]);
-      if (refs.some(ref => !answer.citations.some(c => c.sourceId === ref)) || answer.citations.some(c => !refs.includes(c.sourceId))) failure(503, 'invalid_reference', 'AI returned inconsistent source references. Answer not saved.');
       this.active(sentRecordingIds); signal?.throwIfAborted();
       await step('saved');
       const usedRecordingIds = [...new Set(answer.citations.map(citation => sources.find(source => source.id === citation.sourceId)!.recordingId))].sort();
