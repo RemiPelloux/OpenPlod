@@ -129,8 +129,14 @@ export async function mergeRecordings(input: MergeRecordingsInput): Promise<Merg
   await mkdir(incomingDir, { recursive: true });
   const mergeToken = crypto.randomUUID();
   const desiredTitle = (input.title?.trim() || defaultMergedTitle(ordered)).slice(0, 180);
-  const mergedFilename = `${safeFilename(desiredTitle.replace(/\.[^.]+$/, ''))}.m4a`;
-  const stagedOutput = resolve(incomingDir, `${mergeToken}-${mergedFilename}`);
+  const cleanDisplayBase = desiredTitle
+    .replace(/[/\\<>:"|?*\x00-\x1f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\.m4a$/i, '') || 'Merged recording';
+  const mergedFilename = `${cleanDisplayBase}.m4a`;
+  const stagedFilename = `${safeFilename(cleanDisplayBase)}.m4a`;
+  const stagedOutput = resolve(incomingDir, `${mergeToken}-${stagedFilename}`);
 
   const mergedAt = new Date();
   const stamp = mergedAt.toISOString().replace(/[:.]/g, '-').slice(0, 19);

@@ -54,12 +54,12 @@ describe('mergeRecordings', () => {
       { recordingId: second.id, fullText: 'Second segment text.', segments: [{ start: 0.1, end: 0.9, text: 'Second segment text.' }], wordCount: 3 },
     ]);
 
-    // Pass out of chronological order to verify sorting.
-    const result = await mergeRecordings({ recordingIds: [second.id, first.id], title: 'Client Meeting Complete' });
+    // Pass out of chronological order to verify sorting and Unicode/umlaut preservation.
+    const result = await mergeRecordings({ recordingIds: [second.id, first.id], title: 'Autoservice Löhn 17.12.2026' });
 
     expect(result.mergedCount).toBe(2);
     expect(result.sourceIds).toEqual([first.id, second.id]);
-    expect(result.recording.originalFilename).toBe('Client_Meeting_Complete.m4a');
+    expect(result.recording.originalFilename).toBe('Autoservice Löhn 17.12.2026.m4a');
     expect(result.recording.retentionState).toBe('active');
     expect(result.recording.status).toBe('complete');
     expect(existsSync(result.recording.filePath)).toBe(true);
