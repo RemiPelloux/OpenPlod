@@ -117,6 +117,34 @@ fn normalize_identifier(value: &str) -> String {
         .to_ascii_lowercase()
 }
 
+/// Placeholder all-zero addresses (such as `00:00:00:00:00:00` returned by CoreBluetooth on macOS
+/// for every peripheral) cannot identify a specific device.
+fn is_placeholder_identifier(normalized: &str) -> bool {
+    normalized.is_empty() || normalized.bytes().all(|byte| byte == b'0')
+}
+
+/// Prefer the hardware BLE address when non-zero; fall back to the platform peripheral ID
+/// (CoreBluetooth UUID on macOS) so scanned identifiers stay unique.
+fn preferred_identifier(address: &str, peripheral_id: &str) -> String {
+    if !is_placeholder_identifier(&normalize_identifier(address)) {
+        address.to_string()
+    } else {
+        peripheral_id.to_string()
+    }
+}
+
+fn matches_target_identifier(target: &str, address: &str, peripheral_id: &str) -> bool {
+    if is_placeholder_identifier(target) {
+        return false;
+    }
+    let norm_address = normalize_identifier(address);
+    if !is_placeholder_identifier(&norm_address) && norm_address == target {
+        return true;
+    }
+    let norm_id = normalize_identifier(peripheral_id);
+    !is_placeholder_identifier(&norm_id) && norm_id == target
+}
+
 fn is_plaud(properties: &PeripheralProperties) -> bool {
     let named = properties
         .local_name
@@ -152,9 +180,11 @@ async fn find_peripheral(
             .await
             .map_err(|error| format!("Bluetooth scan failed: {error}"))?;
         for peripheral in peripherals {
-            if !target.is_empty()
-                && normalize_identifier(&peripheral.address().to_string()) == target
-            {
+            if matches_target_identifier(
+                &target,
+                &peripheral.address().to_string(),
+                &peripheral.id().to_string(),
+            ) {
                 exact = Some(peripheral);
                 break 'outer;
             }
@@ -241,7 +271,10 @@ async fn run_scan() -> Result<(), String> {
             "detail": "No advertising Plaud found. Wake the device and keep it near this computer.",
         }),
         Some(peripheral) => {
-            let address = peripheral.address().to_string();
+            let address = preferred_identifier(
+                &peripheral.address().to_string(),
+                &peripheral.id().to_string(),
+            );
             let properties = peripheral.properties().await.ok().flatten();
             let name = properties
                 .as_ref()
@@ -557,4 +590,47 @@ fn decode_private_key(bytes: &[u8]) -> Result<RsaPrivateKey, String> {
     RsaPrivateKey::from_pkcs1_der(bytes)
         .or_else(|_| RsaPrivateKey::from_pkcs8_der(bytes))
         .map_err(|_| "invalid RSA private key".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_zero_identifier_never_matches_unrelated_devices() {
+        let target = normalize_identifier("00:00:00:00:00:00");
+        assert!(is_placeholder_identifier(&target));
+        assert!(!matches_target_identifier(
+            &target,
+            "00:00:00:00:00:00",
+            "11111111-2222-3333-4444-555555555555",
+        ));
+    }
+
+    #[test]
+    fn matches_macos_corebluetooth_uuid_when_address_is_zero() {
+        let target = normalize_identifier("A1B2C3D4-E5F6-4789-ABCD-0123456789EF");
+        assert!(matches_target_identifier(
+            &target,
+            "00:00:00:00:00:00",
+            "a1b2c3d4-e5f6-4789-abcd-0123456789ef",
+        ));
+        assert!(!matches_target_identifier(
+            &target,
+            "00:00:00:00:00:00",
+            "ffffffff-ffff-ffff-ffff-ffffffffffff",
+        ));
+    }
+
+    #[test]
+    fn preferred_identifier_falls_back_to_peripheral_id_on_zero_address() {
+        assert_eq!(
+            preferred_identifier("00:00:00:00:00:00", "a1b2c3d4-e5f6-4789-abcd-0123456789ef"),
+            "a1b2c3d4-e5f6-4789-abcd-0123456789ef"
+        );
+        assert_eq!(
+            preferred_identifier("AA:BB:CC:DD:EE:FF", "hci0/dev_AA_BB_CC_DD_EE_FF"),
+            "AA:BB:CC:DD:EE:FF"
+        );
+    }
 }
