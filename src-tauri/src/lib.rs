@@ -37,6 +37,21 @@ fn runtime_info(info: tauri::State<'_, RuntimeInfo>) -> RuntimeInfo {
 }
 
 #[cfg(desktop)]
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+  if !url.starts_with("https://") || url.chars().any(|c| c.is_control()) {
+    return Err("Only HTTPS URLs can be opened externally.".to_string());
+  }
+  #[cfg(target_os = "macos")]
+  let status = std::process::Command::new("open").arg(&url).spawn();
+  #[cfg(target_os = "linux")]
+  let status = std::process::Command::new("xdg-open").arg(&url).spawn();
+  #[cfg(target_os = "windows")]
+  let status = std::process::Command::new("cmd").args(["/C", "start", "", &url]).spawn();
+  status.map(|_| ()).map_err(|e| format!("Failed to open URL: {e}"))
+}
+
+#[cfg(desktop)]
 fn local_lan_address() -> Option<String> {
   let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
   socket.connect("8.8.8.8:80").ok()?;
@@ -158,7 +173,7 @@ pub fn run() {
 
   #[cfg(desktop)]
   let builder = builder.invoke_handler(tauri::generate_handler![
-    runtime_info, plaud::plaud_command, desktop_exports::export_document, desktop_exports::export_audio,
+    runtime_info, open_external_url, plaud::plaud_command, desktop_exports::export_document, desktop_exports::export_audio,
     desktop_exports::pick_export_folder
   ]);
   #[cfg(mobile)]

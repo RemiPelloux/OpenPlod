@@ -223,6 +223,7 @@
 }
 .workspace-footer {
   position: relative;
+  z-index: 5;
   isolation: isolate;
   display: none;
   min-height: 38px;
@@ -231,6 +232,7 @@
   gap: 32px;
   padding: 0 24px;
   border-top: 1px solid var(--border);
+  background: var(--background);
   overflow: hidden;
 }
 .workspace-footer::before {
@@ -278,6 +280,17 @@
 }
 .workspace-footer-links svg {
   width: 16px;
+}
+.workspace-footer-links a {
+  display: inline-flex;
+  align-items: center;
+  color: inherit;
+  cursor: pointer;
+  transition: color 120ms ease;
+}
+.workspace-footer-links a:hover {
+  color: var(--foreground);
+  text-decoration: underline;
 }
 .studio-page {
   display: flex;
