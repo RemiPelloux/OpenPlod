@@ -26,5 +26,13 @@ export class RecordingBookmarks {
     this.database.query('INSERT OR IGNORE INTO recording_bookmarks(id,recording_id,seconds,label,created_at,source) VALUES(?,?,?,?,?,?)').run(data.id, recordingId, data.seconds, data.label, new Date().toISOString(), data.source ?? 'manual');
     return this.list(recordingId);
   }
+  rename(recordingId: string, id: string, input: unknown) {
+    this.active(recordingId);
+    z.string().uuid().parse(id);
+    const data = z.object({ label: z.string().trim().min(1).max(160) }).strict().parse(input);
+    const result = this.database.query('UPDATE recording_bookmarks SET label=? WHERE recording_id=? AND id=?').run(data.label, recordingId, id);
+    if (result.changes === 0) throw new Error('Bookmark not found.');
+    return this.list(recordingId);
+  }
   remove(recordingId: string, id: string) { this.active(recordingId); z.string().uuid().parse(id); this.database.query('DELETE FROM recording_bookmarks WHERE recording_id=? AND id=?').run(recordingId, id); return this.list(recordingId); }
 }
