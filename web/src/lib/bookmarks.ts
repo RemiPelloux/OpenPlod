@@ -1,4 +1,9 @@
-export type RecordingBookmark = { id: string; seconds: number; label: string };
+export type RecordingBookmark = {
+  id: string;
+  seconds: number;
+  label: string;
+  source?: 'manual' | 'plaud';
+};
 
 export const BOOKMARKS_CHANGED = 'openplod:bookmarks-changed';
 

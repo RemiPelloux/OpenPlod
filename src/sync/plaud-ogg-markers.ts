@@ -15,7 +15,11 @@ const OGG_CAPTURE = Buffer.from('OggS', 'ascii');
 const PLAUD_STREAM_MAGIC = Buffer.from('PLAUD.AI', 'ascii');
 const PTAG_MAGIC = Buffer.from('PTAG', 'ascii');
 const FALLBACK_LABEL_RE = /^Plaud Highlight #\d+$/;
-const MAX_LABEL_LENGTH = 156;
+const LEGACY_PLAUD_PREFIX_RE = /^Plaud · /;
+const MAX_HEADING_LENGTH = 58;
+const ENRICHED_HEADING_VERSION = 2;
+const LEADING_FILLER_RE =
+  /^(?:ähm?|hm+|mhm|also|okay|ok|gut|ja+|genau|naja|und zwar|sozusagen|quasi|halt|eben|so|well|um+|uh+|right|yeah|like|alors|bon|oui|euh|donc)[,.:;!\s-]+/i;
 
 /**
  * Extracts hardware highlight/chapter timestamps (in seconds) from a Plaud `.ogg`
@@ -129,28 +133,35 @@ export function describeMarkerFromTranscript(
 
   const fromPress = nearby.filter((segment) => segment.start >= seconds - 3);
   const chosen = fromPress.length > 0 ? fromPress : nearby;
-  const combined = chosen.map((segment) => segment.text).join(' ').replace(/\s+/g, ' ').trim();
+  let combined = chosen.map((segment) => segment.text).join(' ').replace(/\s+/g, ' ').trim();
   if (!combined) {
     return `Plaud Highlight #${index + 1}`;
   }
 
-  const prefix = 'Plaud · ';
-  const maxBody = MAX_LABEL_LENGTH - prefix.length;
-  if (combined.length <= maxBody) {
-    return `${prefix}${combined}`;
+  // Strip spoken filler openers so the result reads like a crisp chapter heading.
+  for (let i = 0; i < 3; i++) {
+    const stripped = combined.replace(LEADING_FILLER_RE, '').trim();
+    if (stripped === combined || stripped.length < 8) break;
+    combined = stripped;
   }
 
-  // Try to stop cleanly at a sentence boundary between 45% and 100% of maxBody.
-  const slice = combined.slice(0, maxBody);
-  const minSentenceCut = Math.floor(maxBody * 0.45);
-  const sentenceMatch = slice.match(/^(.+?[.!?])(?:\s|$)/);
-  if (sentenceMatch && sentenceMatch[1].length >= minSentenceCut) {
-    return `${prefix}${sentenceMatch[1]}`;
+  // Capitalize first letter cleanly.
+  combined = combined.charAt(0).toUpperCase() + combined.slice(1);
+
+  // Stop at the first natural sentence/clause boundary if it yields a compact heading.
+  const firstClause = combined.match(/^([^.!?;\n]{12,58})(?:[.!?;\n]|(?:\s+[–—-]\s+))/);
+  if (firstClause) {
+    return firstClause[1].replace(/[,;:\s]+$/, '').trim();
   }
 
+  if (combined.length <= MAX_HEADING_LENGTH) {
+    return combined.replace(/[.!?,;:\s]+$/, '').trim();
+  }
+
+  const slice = combined.slice(0, MAX_HEADING_LENGTH);
   const lastSpace = slice.lastIndexOf(' ');
-  const cut = lastSpace >= minSentenceCut ? slice.slice(0, lastSpace) : slice;
-  return `${prefix}${cut.replace(/[,;:\-–—]+$/, '').trim()}…`;
+  const cut = lastSpace >= 20 ? slice.slice(0, lastSpace) : slice;
+  return `${cut.replace(/[,;:.!?\-–—]+$/, '').trim()}…`;
 }
 
 function findOggSourcePath(filePath: string, recordingId: string): string | null {
@@ -215,22 +226,25 @@ export function syncPlaudHardwareMarkers(
   const hasSegments = segments.length > 0;
 
   if (scan) {
-    if (scan.enriched === 1 || !hasSegments) return;
-    // Upgrade fallback labels now that transcript segments exist.
-    const existing = bookmarkStore.list(recordingId) as Array<{ id: string; seconds: number; label: string }>;
+    if (scan.enriched >= ENRICHED_HEADING_VERSION || !hasSegments) return;
+    // Upgrade fallback or legacy verbose `Plaud · …` labels to concise headings.
+    const existing = bookmarkStore.list(recordingId) as Array<{ id: string; seconds: number; label: string; source?: string }>;
     let fallbackIndex = 0;
     for (const bookmark of existing) {
-      if (!FALLBACK_LABEL_RE.test(bookmark.label)) continue;
-      const description = describeMarkerFromTranscript(bookmark.seconds, segments, fallbackIndex++);
-      if (description !== bookmark.label) {
+      const isUpgradeable =
+        FALLBACK_LABEL_RE.test(bookmark.label) ||
+        LEGACY_PLAUD_PREFIX_RE.test(bookmark.label);
+      if (!isUpgradeable) continue;
+      const heading = describeMarkerFromTranscript(bookmark.seconds, segments, fallbackIndex++);
+      if (heading !== bookmark.label || bookmark.source !== 'plaud') {
         database
-          .query('UPDATE recording_bookmarks SET label = ? WHERE recording_id = ? AND id = ?')
-          .run(description, recordingId, bookmark.id);
+          .query("UPDATE recording_bookmarks SET label = ?, source = 'plaud' WHERE recording_id = ? AND id = ?")
+          .run(heading, recordingId, bookmark.id);
       }
     }
     database
-      .query('UPDATE plaud_marker_scans SET enriched = 1, scanned_at = ? WHERE recording_id = ?')
-      .run(new Date().toISOString(), recordingId);
+      .query('UPDATE plaud_marker_scans SET enriched = ?, scanned_at = ? WHERE recording_id = ?')
+      .run(ENRICHED_HEADING_VERSION, new Date().toISOString(), recordingId);
     return;
   }
 
@@ -249,11 +263,12 @@ export function syncPlaudHardwareMarkers(
         id: crypto.randomUUID(),
         seconds,
         label,
+        source: 'plaud',
       });
     }
   }
 
   database
     .query('INSERT OR REPLACE INTO plaud_marker_scans(recording_id, scanned_at, enriched) VALUES(?, ?, ?)')
-    .run(recordingId, new Date().toISOString(), hasSegments || markers.length === 0 ? 1 : 0);
+    .run(recordingId, new Date().toISOString(), hasSegments || markers.length === 0 ? ENRICHED_HEADING_VERSION : 0);
 }

@@ -156,11 +156,25 @@ export function RecordingPreview({
     const abort = new AbortController();
     let player: WaveSurfer | undefined;
     const host = container.current;
-    void Promise.all([import("wavesurfer.js"), api.getAudioBlob(id, abort.signal)])
-      .then(async ([{ default: Wave }, blob]) => {
+    const fetchPeaks = fetch(apiUrl(`/recordings/${id}/peaks`), {
+      headers: authenticatedHeaders(),
+      signal: abort.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const payload = await res.json();
+        return payload?.data && Array.isArray(payload.data.peaks) && payload.data.peaks.length > 0
+          ? (payload.data as { peaks: number[]; duration: number })
+          : null;
+      })
+      .catch(() => null);
+
+    const blobPromise = api.getAudioBlob(id, abort.signal);
+    blobPromise.catch(() => {});
+
+    void Promise.all([import("wavesurfer.js"), fetchPeaks])
+      .then(async ([{ default: Wave }, peaksData]) => {
         if (disposed) return;
-        objectUrl = URL.createObjectURL(blob);
-        audioUrl.current = objectUrl;
         player = Wave.create({
           container: host,
           height: 64,
@@ -174,8 +188,12 @@ export function RecordingPreview({
           normalize: true,
           interact: true,
           dragToSeek: true,
+          ...(peaksData ? { peaks: [peaksData.peaks], duration: peaksData.duration } : {}),
         });
         wave.current = player;
+        if (peaksData?.duration) {
+          setDuration(peaksData.duration);
+        }
         // WaveSurfer fires timeupdate every animation frame; a quarter second is
         // enough resolution for the clock and segment highlight, and avoids
         // re-rendering the whole transcript ~60 times a second.
@@ -195,9 +213,20 @@ export function RecordingPreview({
         player.on("finish", () => {
           if (!disposed) setPlaying(false);
         });
-        await loadWaveform(player, blob, abort.signal);
+        const blob = await blobPromise;
+        if (disposed) return;
+        objectUrl = URL.createObjectURL(blob);
+        audioUrl.current = objectUrl;
+        await loadWaveform(
+          player,
+          blob,
+          abort.signal,
+          peaksData
+            ? { peaks: peaksData.peaks, duration: peaksData.duration }
+            : undefined,
+        );
         if (!disposed) {
-          setDuration(player.getDuration());
+          setDuration(player.getDuration() || peaksData?.duration || 0);
           setReady(true);
         }
       })
@@ -225,8 +254,17 @@ export function RecordingPreview({
   }, [ready, speed]);
   const retryAudio = () => { setAudioError(''); setReady(false); setPlaying(false); setTime(0); setAudioAttempt(value => value + 1); };
   const canDownloadAudio = !!recording && (!!audioUrl.current || getRuntime().mode !== 'browser');
-  const seek = (seconds: number) =>
-    wave.current?.setTime(Math.max(0, Math.min(duration, seconds)));
+  const seek = (seconds: number, autoplay = false) => {
+    const maxDuration = duration || recording?.duration || 0;
+    const target = Math.max(0, maxDuration > 0 ? Math.min(maxDuration, seconds) : seconds);
+    wave.current?.setTime(target);
+    setTime(target);
+    if (autoplay && wave.current) {
+      void wave.current
+        .play()
+        .catch(() => setError(t("Playback could not start.")));
+    }
+  };
   const ask = (prompt: string) =>
     navigate(`/ai?${new URLSearchParams({ recording: id, question: prompt })}`);
   const saveNotes = async () => {
@@ -421,6 +459,7 @@ export function RecordingPreview({
                   const total = duration || recording?.duration || 0;
                   const pct = Math.min(100, Math.max(0, (marker.seconds / total) * 100));
                   const isPlaud =
+                    marker.source === "plaud" ||
                     marker.label.startsWith("Plaud · ") ||
                     /^Plaud Highlight #\d+$/.test(marker.label);
                   return (
@@ -436,7 +475,7 @@ export function RecordingPreview({
                           })}
                           onClick={(e) => {
                             e.stopPropagation();
-                            seek(marker.seconds);
+                            seek(marker.seconds, true);
                           }}
                         >
                           <span className="wave-marker-head" />
@@ -680,7 +719,11 @@ export function RecordingPreview({
           </div>
         )}
         {tab === "Chapters" && (
-          <RecordingBookmarks recordingId={id} currentTime={time} seek={seek} />
+          <RecordingBookmarks
+            recordingId={id}
+            currentTime={time}
+            seek={(seconds) => seek(seconds, true)}
+          />
         )}
         {tab === "Export" && (
           <div className="preview-exports">

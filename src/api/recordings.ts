@@ -49,10 +49,22 @@ import { queueRecordingProcessing } from '../library/processing';
 import { JobSubmitError, submitTranscription } from '../jobs/submit';
 import { RecordingCollections } from '../knowledge/collections';
 import { syncPlaudHardwareMarkers } from '../sync/plaud-ogg-markers';
+import { getOrComputeWaveformPeaks } from '../library/waveform-peaks';
 
 const app = new Hono();
 let bookmarkStore: RecordingBookmarks | undefined;
 const bookmarks = () => bookmarkStore ??= new RecordingBookmarks(sqlite);
+app.get('/:id/peaks', async c => {
+  const id = c.req.param('id');
+  if (!z.string().uuid().safeParse(id).success) {
+    return c.json({ success: false, error: 'Invalid recording ID.' }, 400);
+  }
+  const data = await getOrComputeWaveformPeaks(sqlite, id);
+  if (!data) {
+    return c.json({ success: false, error: 'Waveform peaks unavailable.' }, 404);
+  }
+  return c.json({ success: true, data });
+});
 app.get('/:id/bookmarks', c => {
   try {
     const id = c.req.param('id');

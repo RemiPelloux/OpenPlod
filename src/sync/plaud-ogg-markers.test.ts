@@ -71,17 +71,17 @@ describe('extractPlaudOggMarkersFromBuffer', () => {
 });
 
 describe('describeMarkerFromTranscript', () => {
-  test('builds a chapter description from surrounding transcript segments', () => {
+  test('builds a concise chapter heading and strips spoken filler words', () => {
     const label = describeMarkerFromTranscript(
       60,
       [
         { start: 10, end: 20, text: 'Unrelated introduction.' },
-        { start: 59, end: 68, text: 'Decision: move Q3 release to October 15.' },
+        { start: 59, end: 68, text: 'Also, ähm, Decision: move Q3 release to October 15.' },
         { start: 69, end: 76, text: 'Everyone agreed on the updated timeline.' },
       ],
       0,
     );
-    expect(label).toBe('Plaud · Decision: move Q3 release to October 15. Everyone agreed on the updated timeline.');
+    expect(label).toBe('Decision: move Q3 release to October 15');
   });
 
   test('falls back to numbered highlight label without transcript', () => {
@@ -139,10 +139,10 @@ describe('syncPlaudHardwareMarkers', () => {
         new Date().toISOString(),
       );
       syncPlaudHardwareMarkers(db, store, recordingId);
-      const after = store.list(recordingId) as Array<{ seconds: number; label: string }>;
-      expect(after.map((b) => [b.seconds, b.label])).toEqual([
-        [30, 'Plaud · Budget approved for phase two.'],
-        [125, 'Plaud · Action item: send contract draft Friday.'],
+      const after = store.list(recordingId) as Array<{ seconds: number; label: string; source?: string }>;
+      expect(after.map((b) => [b.seconds, b.label, b.source])).toEqual([
+        [30, 'Budget approved for phase two', 'plaud'],
+        [125, 'Action item: send contract draft Friday', 'plaud'],
       ]);
     } finally {
       db.close();
