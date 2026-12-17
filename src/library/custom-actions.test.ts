@@ -122,9 +122,22 @@ describe('running an action', () => {
     expect(sent).toHaveLength(0);
   });
 
-  test('refuses an oversized transcript rather than truncating it', async () => {
+  test('chunks long transcripts over 100 KB via map-reduce without truncating', async () => {
+    const { complete, sent } = stub('chunk result');
+    const result = await runCustomAction({
+      action,
+      transcript: 'word '.repeat(30_000),
+      selection,
+      sourceHash: 'h',
+      complete,
+    });
+    expect(result.text).toBe('chunk result');
+    expect(sent.length).toBeGreaterThanOrEqual(3); // >= 2 map chunks + 1 reduce pass
+  });
+
+  test('refuses an oversized transcript over 2 MB rather than truncating it', async () => {
     const { complete, sent } = stub('output');
-    await expect(runCustomAction({ action, transcript: 'word '.repeat(30_000), selection, sourceHash: 'h', complete }))
+    await expect(runCustomAction({ action, transcript: 'word '.repeat(450_000), selection, sourceHash: 'h', complete }))
       .rejects.toMatchObject({ code: 'transcript_too_large' });
     expect(sent).toHaveLength(0);
   });
