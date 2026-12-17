@@ -352,4 +352,6 @@ export const workspace: Record<string, string> = {
   'Open recording': 'Ouvrir l’enregistrement',
   '{count} word': '{count} mot',
   '{count} words': '{count} mots',
+  'Confirm delete': 'Confirmer la suppression',
+  'Already added': 'Déjà ajouté',
 }
