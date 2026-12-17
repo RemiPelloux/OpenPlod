@@ -21,8 +21,8 @@ export type SearchMode = SearchResult['mode']
 export const knowledgeApi = {
   collections: (signal?: AbortSignal) => request<RecordingCollection[]>('/collections', { signal }),
   collection: (id: string, signal?: AbortSignal) => request<RecordingCollectionDetail>(`/collections/${id}`, { signal }),
-  createCollection: (name: string, description = '') => request<RecordingCollection>('/collections', { method: 'POST', body: { name, description } }),
-  updateCollection: (id: string, data: { name?: string; description?: string; revision: number }) => request<RecordingCollection>(`/collections/${id}`, { method: 'PATCH', body: data }),
+  createCollection: (name: string, description = '', parentId: string | null = null) => request<RecordingCollection>('/collections', { method: 'POST', body: { name, description, parentId } }),
+  updateCollection: (id: string, data: { name?: string; description?: string; parentId?: string | null; revision: number }) => request<RecordingCollection>(`/collections/${id}`, { method: 'PATCH', body: data }),
   deleteCollection: (id: string, revision: number) => request<null>(`/collections/${id}`, { method: 'DELETE', body: { revision } }),
   addToCollection: (id: string, recordingIds: string[], revision: number) => request<RecordingCollectionDetail>(`/collections/${id}/recordings`, { method: 'POST', body: { recordingIds, revision } }),
   removeFromCollection: (id: string, recordingIds: string[], revision: number) => request<RecordingCollectionDetail>(`/collections/${id}/recordings`, { method: 'DELETE', body: { recordingIds, revision } }),

@@ -5,7 +5,6 @@ import {
   Bluetooth,
   ChevronRight,
   FileText,
-  Folder,
   FolderHeart,
   HardDrive,
   Home,
@@ -40,6 +39,7 @@ import { useTheme } from "@/hooks/useTheme";
 import { buildInfo, buildLabel } from "@/lib/build-info";
 import { knowledgeApi, type RecordingCollection } from "@/lib/knowledge";
 import { COLLECTIONS_EVENT } from "./RecordingCollections";
+import { SidebarCollectionsTree } from "./SidebarCollectionsTree";
 import { t } from "@/i18n";
 
 // Functions, not constants, so the labels follow the current language.
@@ -223,24 +223,7 @@ export function Layout() {
               <Trash2 />
               <span>{t("Trash")}</span>
             </Link>
-            {collections.length > 0 && (
-              <nav className="sidebar-collections" aria-label={t("Recording collections")}>
-                <small>{t("Collections")}</small>
-                {collections.slice(0, 30).map(collection => (
-                  <Link
-                    key={collection.id}
-                    to={`/recordings?collection=${collection.id}`}
-                    aria-current={activeCollection === collection.id ? "page" : undefined}
-                    className={`nav-item ${activeCollection === collection.id ? "active" : ""}`}
-                    title={collection.name}
-                  >
-                    <Folder />
-                    <span>{collection.name}</span>
-                    <small className="nav-count">{collection.recordingCount}</small>
-                  </Link>
-                ))}
-              </nav>
-            )}
+            <SidebarCollectionsTree collections={collections} activeCollection={activeCollection} />
             <div className="vault-state">
               <HardDrive />
               {runtime.mode === "desktop"
