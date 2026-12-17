@@ -35,7 +35,13 @@ import { IconButton } from './ui/icon-button';
 import { PlaybackSpeedMenu } from './PlaybackSpeedMenu';
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Button } from "./ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { RecordingBookmarks } from "./RecordingBookmarks";
+import {
+  BOOKMARKS_CHANGED,
+  notifyBookmarksChanged,
+  type RecordingBookmark,
+} from "@/lib/bookmarks";
 import { SaveTranscriptDialog } from "./NoteDialogs";
 import { api, type Recording } from "@/lib/api";
 import { apiUrl, authenticatedHeaders, getRuntime } from "@/lib/runtime";
@@ -82,6 +88,7 @@ export function RecordingPreview({
   }, [recording?.segments]);
   const [audioError, setAudioError] = useState('');
   const [audioAttempt, setAudioAttempt] = useState(0);
+  const [bookmarks, setBookmarks] = useState<RecordingBookmark[]>([]);
   const notesRevision = useRef<number | null>(null);
   const notesBase = useRef("");
   const container = useRef<HTMLDivElement>(null),
@@ -107,17 +114,67 @@ export function RecordingPreview({
     };
   }, [id, metadataRefresh]);
   useEffect(() => {
+    const abort = new AbortController();
+    const loadBookmarks = () => {
+      fetch(apiUrl(`/recordings/${id}/bookmarks`), {
+        headers: authenticatedHeaders(),
+        signal: abort.signal,
+      })
+        .then(async (response) => {
+          const data = await response.json();
+          if (response.ok && Array.isArray(data.data)) {
+            setBookmarks(data.data);
+          }
+        })
+        .catch(() => {
+          // Waveform markers are best-effort; errors surface in the Chapters tab.
+        });
+    };
+    const onChanged = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{
+          recordingId?: string;
+          rows?: RecordingBookmark[];
+        }>
+      ).detail;
+      if (detail?.recordingId && detail.recordingId !== id) return;
+      if (Array.isArray(detail?.rows)) setBookmarks(detail.rows);
+      else loadBookmarks();
+    };
+    setBookmarks([]);
+    loadBookmarks();
+    window.addEventListener(BOOKMARKS_CHANGED, onChanged);
+    return () => {
+      abort.abort();
+      window.removeEventListener(BOOKMARKS_CHANGED, onChanged);
+    };
+  }, [id, metadataRefresh]);
+  useEffect(() => {
     if (!container.current) return;
     let disposed = false,
       objectUrl = "";
     const abort = new AbortController();
     let player: WaveSurfer | undefined;
     const host = container.current;
-    void Promise.all([import("wavesurfer.js"), api.getAudioBlob(id, abort.signal)])
-      .then(async ([{ default: Wave }, blob]) => {
+    const fetchPeaks = fetch(apiUrl(`/recordings/${id}/peaks`), {
+      headers: authenticatedHeaders(),
+      signal: abort.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const payload = await res.json();
+        return payload?.data && Array.isArray(payload.data.peaks) && payload.data.peaks.length > 0
+          ? (payload.data as { peaks: number[]; duration: number })
+          : null;
+      })
+      .catch(() => null);
+
+    const blobPromise = api.getAudioBlob(id, abort.signal);
+    blobPromise.catch(() => {});
+
+    void Promise.all([import("wavesurfer.js"), fetchPeaks])
+      .then(async ([{ default: Wave }, peaksData]) => {
         if (disposed) return;
-        objectUrl = URL.createObjectURL(blob);
-        audioUrl.current = objectUrl;
         player = Wave.create({
           container: host,
           height: 64,
@@ -131,8 +188,12 @@ export function RecordingPreview({
           normalize: true,
           interact: true,
           dragToSeek: true,
+          ...(peaksData ? { peaks: [peaksData.peaks], duration: peaksData.duration } : {}),
         });
         wave.current = player;
+        if (peaksData?.duration) {
+          setDuration(peaksData.duration);
+        }
         // WaveSurfer fires timeupdate every animation frame; a quarter second is
         // enough resolution for the clock and segment highlight, and avoids
         // re-rendering the whole transcript ~60 times a second.
@@ -152,9 +213,20 @@ export function RecordingPreview({
         player.on("finish", () => {
           if (!disposed) setPlaying(false);
         });
-        await loadWaveform(player, blob, abort.signal);
+        const blob = await blobPromise;
+        if (disposed) return;
+        objectUrl = URL.createObjectURL(blob);
+        audioUrl.current = objectUrl;
+        await loadWaveform(
+          player,
+          blob,
+          abort.signal,
+          peaksData
+            ? { peaks: peaksData.peaks, duration: peaksData.duration }
+            : undefined,
+        );
         if (!disposed) {
-          setDuration(player.getDuration());
+          setDuration(player.getDuration() || peaksData?.duration || 0);
           setReady(true);
         }
       })
@@ -182,8 +254,17 @@ export function RecordingPreview({
   }, [ready, speed]);
   const retryAudio = () => { setAudioError(''); setReady(false); setPlaying(false); setTime(0); setAudioAttempt(value => value + 1); };
   const canDownloadAudio = !!recording && (!!audioUrl.current || getRuntime().mode !== 'browser');
-  const seek = (seconds: number) =>
-    wave.current?.setTime(Math.max(0, Math.min(duration, seconds)));
+  const seek = (seconds: number, autoplay = false) => {
+    const maxDuration = duration || recording?.duration || 0;
+    const target = Math.max(0, maxDuration > 0 ? Math.min(maxDuration, seconds) : seconds);
+    wave.current?.setTime(target);
+    setTime(target);
+    if (autoplay && wave.current) {
+      void wave.current
+        .play()
+        .catch(() => setError(t("Playback could not start.")));
+    }
+  };
   const ask = (prompt: string) =>
     navigate(`/ai?${new URLSearchParams({ recording: id, question: prompt })}`);
   const saveNotes = async () => {
@@ -273,7 +354,14 @@ export function RecordingPreview({
           label: text.slice(0, 160),
         }),
       });
+      const data = await response.json();
       if (!response.ok) throw new Error(t("Could not save highlight."));
+      if (Array.isArray(data.data)) {
+        setBookmarks(data.data);
+        notifyBookmarksChanged(id, data.data);
+      } else {
+        notifyBookmarksChanged(id);
+      }
       setNotice(t("Highlight saved"));
     } catch (e) {
       setError((e as Error).message);
@@ -363,7 +451,49 @@ export function RecordingPreview({
           )}
         </Button>
         <div className="preview-wave">
-          <div ref={container} />
+          <div className="preview-wave-stage">
+            <div ref={container} />
+            {(duration || recording?.duration || 0) > 0 && bookmarks.length > 0 && (
+              <div className="preview-wave-markers" aria-label={t("Recording markers")}>
+                {bookmarks.map((marker) => {
+                  const total = duration || recording?.duration || 0;
+                  const pct = Math.min(100, Math.max(0, (marker.seconds / total) * 100));
+                  const isPlaud =
+                    marker.source === "plaud" ||
+                    marker.label.startsWith("Plaud · ") ||
+                    /^Plaud Highlight #\d+$/.test(marker.label);
+                  return (
+                    <Tooltip key={marker.id}>
+                      <TooltipTrigger asChild>
+                        <button
+                          type="button"
+                          className={`wave-marker${isPlaud ? " is-plaud" : ""}`}
+                          style={{ left: `${pct}%` }}
+                          aria-label={t("Jump to {time}: {label}", {
+                            time: formatDuration(marker.seconds),
+                            label: marker.label,
+                          })}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            seek(marker.seconds, true);
+                          }}
+                        >
+                          <span className="wave-marker-head" />
+                          <span className="wave-marker-line" />
+                        </button>
+                      </TooltipTrigger>
+                      <TooltipContent side="top" sideOffset={8} className="wave-marker-tooltip">
+                        <span className="wave-marker-tooltip-time">
+                          {formatDuration(marker.seconds)}
+                        </span>
+                        <span className="wave-marker-tooltip-label">{marker.label}</span>
+                      </TooltipContent>
+                    </Tooltip>
+                  );
+                })}
+              </div>
+            )}
+          </div>
           <div className="preview-times">
             <span>{formatDuration(time)}</span>
             <span>{formatDuration(duration || recording?.duration || 0)}</span>
@@ -589,7 +719,11 @@ export function RecordingPreview({
           </div>
         )}
         {tab === "Chapters" && (
-          <RecordingBookmarks recordingId={id} currentTime={time} seek={seek} />
+          <RecordingBookmarks
+            recordingId={id}
+            currentTime={time}
+            seek={(seconds) => seek(seconds, true)}
+          />
         )}
         {tab === "Export" && (
           <div className="preview-exports">
