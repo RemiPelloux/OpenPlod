@@ -63,6 +63,7 @@ type OptionalColumnId = "collection" | "tags" | "date" | "duration";
 type VisibleColumns = Record<OptionalColumnId, boolean>;
 
 const COLUMNS_STORAGE_KEY = "openplod.recordings.columns";
+const COLUMN_WIDTHS_STORAGE_KEY = "openplod.recordings.columnWidths";
 const SORT_STORAGE_KEY = "openplod.recordings.sort";
 const DEFAULT_COLUMNS: VisibleColumns = {
   collection: true,
@@ -70,6 +71,40 @@ const DEFAULT_COLUMNS: VisibleColumns = {
   date: true,
   duration: true,
 };
+type ColumnWidths = Record<OptionalColumnId, number>;
+const COLUMN_WIDTH_BOUNDS: Record<OptionalColumnId, { default: number; min: number; max: number }> = {
+  collection: { default: 36, min: 28, max: 96 },
+  tags: { default: 120, min: 64, max: 320 },
+  date: { default: 146, min: 92, max: 240 },
+  duration: { default: 66, min: 48, max: 140 },
+};
+const DEFAULT_COLUMN_WIDTHS: ColumnWidths = {
+  collection: COLUMN_WIDTH_BOUNDS.collection.default,
+  tags: COLUMN_WIDTH_BOUNDS.tags.default,
+  date: COLUMN_WIDTH_BOUNDS.date.default,
+  duration: COLUMN_WIDTH_BOUNDS.duration.default,
+};
+
+function clampColumnWidth(col: OptionalColumnId, value: number): number {
+  const { min, max } = COLUMN_WIDTH_BOUNDS[col];
+  return Math.round(Math.min(max, Math.max(min, value)));
+}
+
+function loadColumnWidths(): ColumnWidths {
+  try {
+    const raw = localStorage.getItem(COLUMN_WIDTHS_STORAGE_KEY);
+    if (!raw) return DEFAULT_COLUMN_WIDTHS;
+    const parsed = JSON.parse(raw) as Partial<ColumnWidths>;
+    return {
+      collection: typeof parsed.collection === "number" ? clampColumnWidth("collection", parsed.collection) : DEFAULT_COLUMN_WIDTHS.collection,
+      tags: typeof parsed.tags === "number" ? clampColumnWidth("tags", parsed.tags) : DEFAULT_COLUMN_WIDTHS.tags,
+      date: typeof parsed.date === "number" ? clampColumnWidth("date", parsed.date) : DEFAULT_COLUMN_WIDTHS.date,
+      duration: typeof parsed.duration === "number" ? clampColumnWidth("duration", parsed.duration) : DEFAULT_COLUMN_WIDTHS.duration,
+    };
+  } catch {
+    return DEFAULT_COLUMN_WIDTHS;
+  }
+}
 
 function loadVisibleColumns(): VisibleColumns {
   try {
@@ -110,7 +145,54 @@ export function Dashboard() {
   const [view, setView] = useState<"grid" | "list">("list"),
     [sortState, setSortState] = useState<{ column: SortColumn; dir: SortDir }>(loadSortState),
     [visibleColumns, setVisibleColumns] = useState<VisibleColumns>(loadVisibleColumns),
+    [columnWidths, setColumnWidths] = useState<ColumnWidths>(loadColumnWidths),
+    [resizingCol, setResizingCol] = useState<OptionalColumnId | null>(null),
     [status, setStatus] = useState("all");
+  const startColumnResize = (event: React.PointerEvent, col: OptionalColumnId) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const startX = event.clientX;
+    const startWidth = columnWidths[col];
+    setResizingCol(col);
+    document.body.classList.add("is-resizing-columns");
+    let latest = startWidth;
+    const onMove = (e: PointerEvent) => {
+      const next = clampColumnWidth(col, startWidth - (e.clientX - startX));
+      latest = next;
+      setColumnWidths((prev) => (prev[col] === next ? prev : { ...prev, [col]: next }));
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      document.body.classList.remove("is-resizing-columns");
+      setResizingCol(null);
+      setColumnWidths((prev) => {
+        const next = { ...prev, [col]: latest };
+        try {
+          localStorage.setItem(COLUMN_WIDTHS_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          /* ignore unavailable storage */
+        }
+        return next;
+      });
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+  const resetColumnWidth = (col: OptionalColumnId) => {
+    setColumnWidths((prev) => {
+      const next = { ...prev, [col]: COLUMN_WIDTH_BOUNDS[col].default };
+      try {
+        localStorage.setItem(COLUMN_WIDTHS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        /* ignore unavailable storage */
+      }
+      return next;
+    });
+  };
   const updateSort = (column: SortColumn, dir?: SortDir) => {
     setSortState((prev) => {
       const nextDir: SortDir =
@@ -282,14 +364,14 @@ export function Dashboard() {
         : row.recordingType;
   };
   const gridTemplateColumns = useMemo(() => {
-    const tracks = ["minmax(160px, 1fr)"];
-    if (visibleColumns.collection) tracks.push("34px");
-    if (visibleColumns.tags) tracks.push("minmax(72px, 0.5fr)");
-    if (visibleColumns.date) tracks.push("146px");
-    if (visibleColumns.duration) tracks.push("64px");
+    const tracks = ["minmax(120px, 1fr)"];
+    if (visibleColumns.collection) tracks.push(`${columnWidths.collection}px`);
+    if (visibleColumns.tags) tracks.push(`${columnWidths.tags}px`);
+    if (visibleColumns.date) tracks.push(`${columnWidths.date}px`);
+    if (visibleColumns.duration) tracks.push(`${columnWidths.duration}px`);
     tracks.push("27px");
     return tracks.join(" ");
-  }, [visibleColumns]);
+  }, [visibleColumns, columnWidths]);
   const search = useDeferredValue(query.toLocaleLowerCase());
   const filtered = useMemo(
     () =>
@@ -665,50 +747,94 @@ export function Dashboard() {
                       (sortState.dir === "asc" ? <ArrowUp /> : <ArrowDown />)}
                   </button>
                   {visibleColumns.collection && (
-                    <button
-                      type="button"
-                      className={`studio-col-sort is-center ${sortState.column === "collection" ? "is-active" : ""}`}
-                      onClick={() => updateSort("collection")}
-                      title={t("Collection")}
-                      aria-label={t("Sort by collection")}
-                    >
-                      <Folder />
-                      {sortState.column === "collection" &&
-                        (sortState.dir === "asc" ? <ArrowUp /> : <ArrowDown />)}
-                    </button>
+                    <div className="studio-col-cell">
+                      <span
+                        className={`studio-col-resizer ${resizingCol === "collection" ? "is-active" : ""}`}
+                        role="separator"
+                        aria-orientation="vertical"
+                        aria-label={t("Resize column")}
+                        title={t("Drag to resize column, double-click to reset")}
+                        onPointerDown={(e) => startColumnResize(e, "collection")}
+                        onDoubleClick={() => resetColumnWidth("collection")}
+                      />
+                      <button
+                        type="button"
+                        className={`studio-col-sort is-center ${sortState.column === "collection" ? "is-active" : ""}`}
+                        onClick={() => updateSort("collection")}
+                        title={t("Collection")}
+                        aria-label={t("Sort by collection")}
+                      >
+                        <Folder />
+                        {sortState.column === "collection" &&
+                          (sortState.dir === "asc" ? <ArrowUp /> : <ArrowDown />)}
+                      </button>
+                    </div>
                   )}
                   {visibleColumns.tags && (
-                    <button
-                      type="button"
-                      className={`studio-col-sort ${sortState.column === "tags" ? "is-active" : ""}`}
-                      onClick={() => updateSort("tags")}
-                    >
-                      <span>{t("Tags")}</span>
-                      {sortState.column === "tags" &&
-                        (sortState.dir === "asc" ? <ArrowUp /> : <ArrowDown />)}
-                    </button>
+                    <div className="studio-col-cell">
+                      <span
+                        className={`studio-col-resizer ${resizingCol === "tags" ? "is-active" : ""}`}
+                        role="separator"
+                        aria-orientation="vertical"
+                        aria-label={t("Resize column")}
+                        title={t("Drag to resize column, double-click to reset")}
+                        onPointerDown={(e) => startColumnResize(e, "tags")}
+                        onDoubleClick={() => resetColumnWidth("tags")}
+                      />
+                      <button
+                        type="button"
+                        className={`studio-col-sort ${sortState.column === "tags" ? "is-active" : ""}`}
+                        onClick={() => updateSort("tags")}
+                      >
+                        <span>{t("Tags")}</span>
+                        {sortState.column === "tags" &&
+                          (sortState.dir === "asc" ? <ArrowUp /> : <ArrowDown />)}
+                      </button>
+                    </div>
                   )}
                   {visibleColumns.date && (
-                    <button
-                      type="button"
-                      className={`studio-col-sort ${sortState.column === "date" ? "is-active" : ""}`}
-                      onClick={() => updateSort("date")}
-                    >
-                      <span>{t("Date")}</span>
-                      {sortState.column === "date" &&
-                        (sortState.dir === "asc" ? <ArrowUp /> : <ArrowDown />)}
-                    </button>
+                    <div className="studio-col-cell">
+                      <span
+                        className={`studio-col-resizer ${resizingCol === "date" ? "is-active" : ""}`}
+                        role="separator"
+                        aria-orientation="vertical"
+                        aria-label={t("Resize column")}
+                        title={t("Drag to resize column, double-click to reset")}
+                        onPointerDown={(e) => startColumnResize(e, "date")}
+                        onDoubleClick={() => resetColumnWidth("date")}
+                      />
+                      <button
+                        type="button"
+                        className={`studio-col-sort ${sortState.column === "date" ? "is-active" : ""}`}
+                        onClick={() => updateSort("date")}
+                      >
+                        <span>{t("Date")}</span>
+                        {sortState.column === "date" &&
+                          (sortState.dir === "asc" ? <ArrowUp /> : <ArrowDown />)}
+                      </button>
+                    </div>
                   )}
                   {visibleColumns.duration && (
-                    <button
-                      type="button"
-                      className={`studio-col-sort is-right ${sortState.column === "duration" ? "is-active" : ""}`}
-                      onClick={() => updateSort("duration")}
-                    >
-                      <span>{t("Duration")}</span>
-                      {sortState.column === "duration" &&
-                        (sortState.dir === "asc" ? <ArrowUp /> : <ArrowDown />)}
-                    </button>
+                    <div className="studio-col-cell">
+                      <span
+                        className={`studio-col-resizer ${resizingCol === "duration" ? "is-active" : ""}`}
+                        role="separator"
+                        aria-orientation="vertical"
+                        aria-label={t("Resize column")}
+                        title={t("Drag to resize column, double-click to reset")}
+                        onPointerDown={(e) => startColumnResize(e, "duration")}
+                        onDoubleClick={() => resetColumnWidth("duration")}
+                      />
+                      <button
+                        type="button"
+                        className={`studio-col-sort is-right ${sortState.column === "duration" ? "is-active" : ""}`}
+                        onClick={() => updateSort("duration")}
+                      >
+                        <span>{t("Duration")}</span>
+                        {sortState.column === "duration" &&
+                          (sortState.dir === "asc" ? <ArrowUp /> : <ArrowDown />)}
+                      </button>
+                    </div>
                   )}
                   <span aria-hidden="true" />
                 </div>

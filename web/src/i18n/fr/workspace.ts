@@ -391,4 +391,6 @@ export const workspace: Record<string, string> = {
   'In collection: {names}': 'Dans la collection : {names}',
   'Assigned to a collection': 'Assigné à une collection',
   'Not in a collection': 'Dans aucune collection',
+  'Resize column': 'Redimensionner la colonne',
+  'Drag to resize column, double-click to reset': 'Glisser pour redimensionner la colonne, double-cliquer pour réinitialiser',
 }
