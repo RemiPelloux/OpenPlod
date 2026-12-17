@@ -397,4 +397,8 @@ export const workspace: Record<string, string> = {
   'New subfolder in "{name}"': 'Nouveau sous-dossier dans « {name} »',
   'Expand folder': 'Déplier le dossier',
   'Collapse folder': 'Replier le dossier',
+  'Expand all folders': 'Tout déplier',
+  'Collapse all folders': 'Tout replier',
+  'Expand section': 'Déplier la section',
+  'Collapse section': 'Replier la section',
 }

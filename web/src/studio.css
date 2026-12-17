@@ -137,8 +137,13 @@
   gap: 2px;
   padding: 0 12px;
 }
-.sidebar-group-action {
+.sidebar-group-actions {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.sidebar-group-action {
   width: 20px;
   height: 20px;
   border-radius: 5px;
@@ -830,10 +835,19 @@ body.is-dragging-recording {
   user-select: none;
   cursor: grabbing;
 }
-.nav-item.is-drop-target {
+.nav-item.is-drop-target,
+.nav-item.is-drag-over-into,
+.sidebar-group-head.is-drag-over-into {
   background: color-mix(in srgb, var(--primary, #3b82f6) 18%, transparent);
   box-shadow: inset 0 0 0 1.5px var(--primary, #3b82f6);
   color: var(--foreground);
+  border-radius: 8px;
+}
+.nav-item.is-drag-over-before {
+  box-shadow: inset 0 2px 0 0 var(--primary, #3b82f6);
+}
+.nav-item.is-drag-over-after {
+  box-shadow: inset 0 -2px 0 0 var(--primary, #3b82f6);
 }
 .recording-drag-ghost {
   position: fixed;

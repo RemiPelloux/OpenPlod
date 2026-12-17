@@ -191,6 +191,25 @@ export function Layout() {
       return {};
     }
   });
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(() => {
+    try {
+      const raw = localStorage.getItem("openplod.sidebar.collapsedGroups");
+      return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
+    } catch {
+      return {};
+    }
+  });
+  const toggleGroupOpen = (groupId: SidebarGroupId) => {
+    setCollapsedGroups((prev) => {
+      const next = { ...prev, [groupId]: !prev[groupId] };
+      try {
+        localStorage.setItem("openplod.sidebar.collapsedGroups", JSON.stringify(next));
+      } catch {
+        /* ignore unavailable storage */
+      }
+      return next;
+    });
+  };
   const toggleFolderOpen = (id: string) => {
     setCollapsedFolders((prev) => {
       const next = { ...prev, [id]: !prev[id] };
@@ -213,6 +232,7 @@ export function Layout() {
     groupId: SidebarGroupId;
     id: string;
     overId: string | null;
+    dropMode: "before" | "into" | "after";
   } | null>(null);
   const pointerDragRef = useRef<{
     kind: "item" | "group";
@@ -221,6 +241,7 @@ export function Layout() {
     startY: number;
     active: boolean;
     overId: string | null;
+    dropMode: "before" | "into" | "after";
   } | null>(null);
   const suppressClickRef = useRef(false);
   const sidebarRef = useRef<HTMLElement>(null);
@@ -255,6 +276,19 @@ export function Layout() {
     }
     return map;
   })();
+  const parentFolderIds = Array.from(collectionChildrenMap.keys()).filter((k): k is string => k !== null);
+  const anyFolderCollapsed = parentFolderIds.some((id) => Boolean(collapsedFolders[id]));
+  const toggleAllFolders = () => {
+    const nextCollapsed = !anyFolderCollapsed;
+    const next: Record<string, boolean> = {};
+    for (const id of parentFolderIds) next[id] = nextCollapsed;
+    setCollapsedFolders(next);
+    try {
+      localStorage.setItem("openplod.sidebar.collapsedFolders", JSON.stringify(next));
+    } catch {
+      /* ignore unavailable storage */
+    }
+  };
   const renderCollectionNodes = (parentId: string | null, depth: number): ReactElement[] => {
     const siblings = collectionChildrenMap.get(parentId) ?? [];
     const nodes: ReactElement[] = [];
@@ -264,6 +298,13 @@ export function Layout() {
       const isExpanded = !collapsedFolders[collection.id];
       const isDragging = dragState?.kind === "item" && dragState.groupId === "collections" && dragState.id === collection.id;
       const isDragOver = dragState?.kind === "item" && dragState.groupId === "collections" && dragState.overId === collection.id;
+      const dropClass = isDragOver
+        ? dragState.dropMode === "into"
+          ? "is-drag-over-into"
+          : dragState.dropMode === "after"
+            ? "is-drag-over-after"
+            : "is-drag-over-before"
+        : "";
       nodes.push(
         <div
           key={collection.id}
@@ -298,7 +339,7 @@ export function Layout() {
               aria-current={activeCollection === collection.id ? "page" : undefined}
               onPointerDown={(e) => startPointerDrag(e, "item", "collections", collection.id)}
               onClick={onSortableClick}
-              className={`nav-item ${activeCollection === collection.id ? "active" : ""} ${isDragging ? "is-dragging" : ""} ${isDragOver ? "is-drag-over" : ""}`}
+              className={`nav-item ${activeCollection === collection.id ? "active" : ""} ${isDragging ? "is-dragging" : ""} ${dropClass}`}
               title={sidebarCollapsed ? undefined : collection.name}
             >
               <Folder aria-hidden="true" />
@@ -329,9 +370,9 @@ export function Layout() {
     }
     return nodes;
   };
-  const commitReorderRef = useRef<(kind: "item" | "group", groupId: SidebarGroupId, sourceId: string, targetId: string) => void>(() => {});
+  const commitReorderRef = useRef<(kind: "item" | "group", groupId: SidebarGroupId, sourceId: string, targetId: string, dropMode: "before" | "into" | "after") => void>(() => {});
   useLayoutEffect(() => {
-    commitReorderRef.current = (kind, groupId, sourceId, targetId) => {
+    commitReorderRef.current = (kind, groupId, sourceId, targetId, dropMode) => {
       if (kind === "group") {
         const next = moveInList(groupOrder, sourceId, targetId) as SidebarGroupId[] | null;
         if (next) {
@@ -353,10 +394,53 @@ export function Layout() {
           saveOrder(SIDEBAR_LIBRARY_ORDER_KEY, next);
         }
       } else if (groupId === "collections") {
-        const next = moveInList(orderedCollections.map((c) => c.id), sourceId, targetId);
-        if (next) {
-          setCollectionsOrder(next);
-          saveOrder(SIDEBAR_COLLECTIONS_ORDER_KEY, next);
+        const byId = new Map(orderedCollections.map((c) => [c.id, c]));
+        const source = byId.get(sourceId);
+        if (!source) return;
+        const isDescendant = (candidateId: string | null, ancestorId: string): boolean => {
+          let cursor = candidateId;
+          let guard = 0;
+          while (cursor && guard++ < 50) {
+            if (cursor === ancestorId) return true;
+            cursor = byId.get(cursor)?.parentId ?? null;
+          }
+          return false;
+        };
+        const moveParent = (newParentId: string | null) => {
+          if (source.parentId === newParentId) return;
+          if (isDescendant(newParentId, source.id)) return;
+          void knowledgeApi
+            .updateCollection(source.id, { parentId: newParentId, revision: source.revision })
+            .then(() => {
+              if (newParentId) {
+                setCollapsedFolders((prev) => ({ ...prev, [newParentId]: false }));
+              }
+              window.dispatchEvent(new Event(COLLECTIONS_EVENT));
+            })
+            .catch(() => {
+              window.dispatchEvent(new Event(COLLECTIONS_EVENT));
+            });
+        };
+        if (targetId === "__root__") {
+          moveParent(null);
+          return;
+        }
+        const target = byId.get(targetId);
+        if (!target) return;
+        if (dropMode === "into") {
+          moveParent(target.id);
+          return;
+        }
+        // Reorder before/after target (and match target's parent level if different).
+        const ids = orderedCollections.map((c) => c.id).filter((cid) => cid !== sourceId);
+        const targetIndex = ids.indexOf(targetId);
+        if (targetIndex !== -1) {
+          ids.splice(dropMode === "after" ? targetIndex + 1 : targetIndex, 0, sourceId);
+          setCollectionsOrder(ids);
+          saveOrder(SIDEBAR_COLLECTIONS_ORDER_KEY, ids);
+        }
+        if (source.parentId !== target.parentId) {
+          moveParent(target.parentId);
         }
       }
     };
@@ -373,28 +457,50 @@ export function Layout() {
       event.preventDefault();
       const root = sidebarRef.current;
       if (!root) return;
-      const selector =
-        current.kind === "group"
-          ? "[data-sidebar-group]"
-          : `[data-sidebar-item-group="${current.groupId}"][data-sidebar-item-id]`;
-      const nodes = Array.from(root.querySelectorAll<HTMLElement>(selector));
       let overId: string | null = null;
-      for (const node of nodes) {
-        const rect = node.getBoundingClientRect();
-        if (event.clientY >= rect.top && event.clientY <= rect.bottom) {
-          overId =
-            current.kind === "group"
-              ? node.dataset.sidebarGroup ?? null
-              : node.dataset.sidebarItemId ?? null;
-          break;
+      let dropMode: "before" | "into" | "after" = "before";
+
+      if (current.kind === "item" && current.groupId === "collections") {
+        const rootHead = root.querySelector<HTMLElement>("[data-sidebar-collections-root]");
+        if (rootHead) {
+          const r = rootHead.getBoundingClientRect();
+          if (event.clientY >= r.top && event.clientY <= r.bottom) {
+            overId = "__root__";
+            dropMode = "into";
+          }
         }
       }
+
+      if (!overId) {
+        const selector =
+          current.kind === "group"
+            ? "[data-sidebar-group]"
+            : `[data-sidebar-item-group="${current.groupId}"][data-sidebar-item-id]`;
+        const nodes = Array.from(root.querySelectorAll<HTMLElement>(selector));
+        for (const node of nodes) {
+          const rect = node.getBoundingClientRect();
+          if (event.clientY >= rect.top && event.clientY <= rect.bottom) {
+            overId =
+              current.kind === "group"
+                ? node.dataset.sidebarGroup ?? null
+                : node.dataset.sidebarItemId ?? null;
+            if (current.kind === "item" && current.groupId === "collections") {
+              const relY = (event.clientY - rect.top) / Math.max(1, rect.height);
+              dropMode = relY < 0.25 ? "before" : relY > 0.75 ? "after" : "into";
+            }
+            break;
+          }
+        }
+      }
+
       current.overId = overId && overId !== current.id ? overId : null;
+      current.dropMode = dropMode;
       setDragState({
         kind: current.kind,
         groupId: current.groupId,
         id: current.id,
         overId: current.overId,
+        dropMode: current.dropMode,
       });
     };
     const finishDrag = () => {
@@ -408,7 +514,7 @@ export function Layout() {
           suppressClickRef.current = false;
         }, 0);
         if (current.overId && current.overId !== current.id) {
-          commitReorderRef.current(current.kind, current.groupId, current.id, current.overId);
+          commitReorderRef.current(current.kind, current.groupId, current.id, current.overId, current.dropMode);
         }
       }
       setDragState(null);
@@ -437,6 +543,7 @@ export function Layout() {
       startY: event.clientY,
       active: false,
       overId: null,
+      dropMode: "before",
     };
   };
   const onSortableClick = (event: React.MouseEvent) => {
@@ -563,7 +670,8 @@ export function Layout() {
                   className={`sidebar-group ${groupDragging ? "is-dragging" : ""} ${groupOver ? "is-drag-over" : ""}`}
                 >
                   <div
-                    className="sidebar-group-head"
+                    className={`sidebar-group-head ${groupId === "collections" && dragState?.kind === "item" && dragState.groupId === "collections" && dragState.overId === "__root__" ? "is-drag-over-into" : ""}`}
+                    data-sidebar-collections-root={groupId === "collections" ? "true" : undefined}
                     onPointerDown={(e) => {
                       if ((e.target as HTMLElement | null)?.closest("button")) return;
                       startPointerDrag(e, "group", groupId, groupId);
@@ -571,23 +679,54 @@ export function Layout() {
                     title={t("Drag to reorder group")}
                   >
                     <GripVertical className="sidebar-grip" aria-hidden="true" />
-                    <span>{groupTitle}</span>
-                    {groupId === "collections" && !sidebarCollapsed && (
+                    {!sidebarCollapsed && (
                       <button
                         type="button"
-                        className="sidebar-group-action"
-                        title={t("New collection")}
-                        aria-label={t("New collection")}
+                        className="sidebar-tree-toggle"
+                        aria-label={collapsedGroups[groupId] ? t("Expand section") : t("Collapse section")}
+                        aria-expanded={!collapsedGroups[groupId]}
                         onClick={(e) => {
                           e.stopPropagation();
-                          setCreatingCollection({ parentId: null });
+                          toggleGroupOpen(groupId);
                         }}
                       >
-                        <Plus />
+                        {collapsedGroups[groupId] ? <ChevronRight /> : <ChevronDown />}
                       </button>
                     )}
+                    <span>{groupTitle}</span>
+                    {groupId === "collections" && !sidebarCollapsed && (
+                      <span className="sidebar-group-actions">
+                        {parentFolderIds.length > 0 && (
+                          <button
+                            type="button"
+                            className="sidebar-group-action"
+                            title={anyFolderCollapsed ? t("Expand all folders") : t("Collapse all folders")}
+                            aria-label={anyFolderCollapsed ? t("Expand all folders") : t("Collapse all folders")}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (collapsedGroups.collections) toggleGroupOpen("collections");
+                              toggleAllFolders();
+                            }}
+                          >
+                            {anyFolderCollapsed ? <ChevronRight /> : <ChevronDown />}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="sidebar-group-action"
+                          title={t("New collection")}
+                          aria-label={t("New collection")}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setCreatingCollection({ parentId: null });
+                          }}
+                        >
+                          <Plus />
+                        </button>
+                      </span>
+                    )}
                   </div>
-                  {groupId === "main" && (
+                  {(sidebarCollapsed || !collapsedGroups[groupId]) && groupId === "main" && (
                     <nav className="sidebar-nav" aria-label={t("Main navigation")}>
                       {orderedDesktopNav.map(({ id, to, icon: Icon, label, end }) => {
                         const isActive = end
@@ -627,7 +766,7 @@ export function Layout() {
                       })}
                     </nav>
                   )}
-                  {groupId === "library" && (
+                  {(sidebarCollapsed || !collapsedGroups[groupId]) && groupId === "library" && (
                     <nav className="sidebar-nav" aria-label={t("Library")}>
                       {libraryItems.map(({ id, to, icon: Icon, label, active }) => {
                         const isDragging = dragState?.kind === "item" && dragState.groupId === "library" && dragState.id === id;
@@ -652,7 +791,7 @@ export function Layout() {
                       })}
                     </nav>
                   )}
-                  {groupId === "collections" && (
+                  {(sidebarCollapsed || !collapsedGroups[groupId]) && groupId === "collections" && (
                     <nav className="sidebar-collections" aria-label={t("Recording collections")}>
                       {orderedCollections.length > 0 ? (
                         renderCollectionNodes(null, 0)
