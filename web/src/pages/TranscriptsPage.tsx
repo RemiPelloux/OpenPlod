@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import ReactMarkdown from 'react-markdown'
@@ -8,6 +8,8 @@ import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { SaveTranscriptDialog } from '@/components/NoteDialogs'
+import { ResizeHandle } from '@/components/ResizeHandle'
+import { useResizableWidth } from '@/hooks/useResizableWidth'
 import { api, type Recording, type TranscriptDocument } from '@/lib/api'
 import { formatDuration, formatRelativeDate } from '@/lib/utils'
 import { exportDocument, recordingMarkdown, safeDocumentName } from '@/lib/document-export'
@@ -30,6 +32,7 @@ export function TranscriptsPage() {
   const [reading, setReading] = useState(false)
   const [readerError, setReaderError] = useState('')
   const [mode, setMode] = useState('preview')
+  const libraryPane = useResizableWidth('transcripts-library', 290, 200, 560)
   useEffect(() => {
     const controller = new AbortController()
     request.current++
@@ -77,7 +80,7 @@ export function TranscriptsPage() {
   }
   return <div className={`transcripts-page ${showReader ? 'reader-open' : ''}`}>
     <header className="transcripts-heading"><div><h1>{t('Transcripts')}</h1><span>{documents.length}{hasMore ? '+' : ''}</span></div><div className="transcripts-heading-actions"><Button asChild size="sm" variant="outline"><Link to="/devices" aria-label={t('Get from Plaud')}><Bluetooth />{t('Get from Plaud')}</Link></Button><IconButton label={t('Refresh transcripts')} disabled={loading} onClick={() => setRefreshKey(key => key + 1)}><RefreshCw /></IconButton></div></header>
-    <div className="transcripts-workspace">
+    <div className="transcripts-workspace" style={{ '--transcripts-library-width': `${libraryPane.width}px` } as CSSProperties}>
       <aside className="transcripts-library" aria-label={t('Transcript library')}>
         <div className="transcripts-toolbar"><FileText /><select aria-label={t('Transcript source')} value={source} onChange={event => { setSource(event.target.value); setParams({}) }}><option value="">{t('All transcripts')}</option><option value="plaud">Plaud Note Pro</option><option value="opennotes">{t('Phone')}</option><option value="upload">{t('Imported audio')}</option></select></div>
         {error && <div className="transcripts-error" role="alert"><p>{error}</p><Button size="sm" variant="ghost" onClick={() => setRefreshKey(v => v + 1)}><RefreshCw />{t('Retry')}</Button></div>}
@@ -85,6 +88,7 @@ export function TranscriptsPage() {
         {loading && <div className="transcripts-loading" role="status" aria-label={t('Loading transcripts')}><Loader2 className="animate-spin" /></div>}
         {!loading && !error && !documents.length && <div className="transcripts-empty"><FileText /><h2>{t('No transcripts yet')}</h2><Button asChild variant="outline" size="sm"><Link to="/recordings"><AudioLines />{t('Recordings')}</Link></Button></div>}
         {hasMore && <Button className="transcripts-more" variant="ghost" disabled={loading} onClick={() => void loadMore()}><ChevronDown />{t('Load more')}</Button>}
+        <ResizeHandle width={libraryPane.width} onChange={libraryPane.setWidth} onReset={libraryPane.reset} min={libraryPane.min} max={libraryPane.max} label={t('Resize panel')} />
       </aside>
       <section className="transcript-reader" aria-label={t('Transcript reader')} aria-busy={reading}>
         <header className="transcript-reader-heading"><IconButton className="transcript-back" label={t('Back to transcripts')} onClick={() => setParams({})}><ArrowLeft /></IconButton><div><h2>{recording?.title || (reading ? t('Loading transcript') : t('Transcript'))}</h2>{recording && <p>{formatRelativeDate(recording.recordedAt)}<span>{recording.transcriptOrigin === 'edited' ? t('Edited transcript') : t('Generated transcript')}</span></p>}</div><div className="transcript-reader-actions">{recording && <><IconButton asChild label={t('Edit transcript')}><Link to={`/transcripts/${recording.id}`}><Pencil /></Link></IconButton><IconButton asChild label={t('Ask AI about transcript')}><Link to={`/ai?recording=${recording.id}`}><MessageSquare /></Link></IconButton><DropdownMenu.Root><DropdownMenu.Trigger asChild><Button size="sm" variant="outline"><Download />{t('Export')}<ChevronDown /></Button></DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content className="action-menu" align="end">{(['md', 'txt', 'json', 'pdf'] as const).map(format => <DropdownMenu.Item key={format} onSelect={() => void download(format)}><Download />{format === 'md' ? t('Markdown file') : format === 'txt' ? t('Plain text') : format === 'json' ? t('JSON file') : t('PDF document')}</DropdownMenu.Item>)}</DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root></>}</div></header>
