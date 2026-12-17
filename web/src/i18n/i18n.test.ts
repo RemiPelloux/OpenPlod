@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { fr } from './fr'
+import { de } from './de'
 import { setLocale, t, tn } from './index'
 
 const root = join(import.meta.dir, '..')
@@ -33,6 +34,16 @@ describe('UI localization', () => {
   })
   test('French entries keep their placeholders', () => {
     for (const [key, value] of Object.entries(fr)) {
+      const names = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map(match => match[1]).sort()
+      expect([key, names(value)]).toEqual([key, names(key)])
+    }
+  })
+  test('every translated string has a German entry', () => {
+    const missing = [...keys()].filter(([key]) => !(key in de)).map(([key, file]) => `${file.replace(root, 'src')}: ${key}`)
+    expect(missing).toEqual([])
+  })
+  test('German entries keep their placeholders', () => {
+    for (const [key, value] of Object.entries(de)) {
       const names = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map(match => match[1]).sort()
       expect([key, names(value)]).toEqual([key, names(key)])
     }

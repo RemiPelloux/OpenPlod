@@ -4,9 +4,32 @@ import { revealSettings } from '../vault/secrets';
 
 export const speechProviders = ['whisper', 'mistral', 'deepgram', 'openai', 'assemblyai'] as const;
 export const textProviders = ['mistral', 'openai', 'anthropic', 'ollama', 'gemini', 'custom'] as const;
+export const aiReplyLanguages = ['auto', 'de', 'en', 'fr'] as const;
 export type SpeechProvider = typeof speechProviders[number];
 export type TextProvider = typeof textProviders[number];
+export type AiReplyLanguage = typeof aiReplyLanguages[number];
 export type TextTask = 'analysis' | 'document' | 'chat';
+
+export function replyLanguageInstruction(language: AiReplyLanguage, mode: 'chat' | 'document'): string {
+  if (language === 'de') {
+    return mode === 'chat'
+      ? 'Always reply in German (Deutsch), regardless of the question or transcript language.'
+      : 'Always write in German (Deutsch), regardless of the transcript language.';
+  }
+  if (language === 'en') {
+    return mode === 'chat'
+      ? 'Always reply in English, regardless of the question or transcript language.'
+      : 'Always write in English, regardless of the transcript language.';
+  }
+  if (language === 'fr') {
+    return mode === 'chat'
+      ? 'Always reply in French (Français), regardless of the question or transcript language.'
+      : 'Always write in French (Français), regardless of the transcript language.';
+  }
+  return mode === 'chat'
+    ? 'Reply in the primary language of the supplied transcript sources, unless the user explicitly asks for another language.'
+    : "Write in the transcript's language.";
+}
 const model = z.string().trim().max(120).regex(/^[a-zA-Z0-9_.:/-]*$/);
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 /**
@@ -52,6 +75,8 @@ export const aiConfigSchema = z.object({
   confirmAboveUsd: usd,
   /** Split audio longer than this many minutes into chunks (0: only when a provider's size limit requires it). */
   transcriptionChunkAboveMinutes: z.number().int().min(0).max(1440).default(0),
+  /** Language for AI answers and generated documents ('auto' follows the transcript's language). */
+  aiReplyLanguage: z.enum(aiReplyLanguages).default('auto'),
 }).strict();
 export type AiConfig = z.infer<typeof aiConfigSchema>;
 export const secretNames = ['mistralApiKey', 'deepgramApiKey', 'openaiApiKey', 'assemblyaiApiKey', 'anthropicApiKey', 'geminiApiKey', 'customApiKey'] as const;
