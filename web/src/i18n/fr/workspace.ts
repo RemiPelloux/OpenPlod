@@ -352,4 +352,6 @@ export const workspace: Record<string, string> = {
   'Open recording': 'Ouvrir l’enregistrement',
   '{count} word': '{count} mot',
   '{count} words': '{count} mots',
+  'AI reply language': 'Langue de réponse de l’IA',
+  'Auto (transcript language)': 'Automatique (langue de la transcription)',
 }
