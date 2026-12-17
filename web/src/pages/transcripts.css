@@ -3,8 +3,8 @@
 .transcripts-heading > div, .transcripts-heading-actions { display: flex; align-items: center; gap: 10px; }
 .transcripts-heading h1 { font-size: 24px; font-weight: 650; margin: 0; }
 .transcripts-heading > div > span { color: var(--muted-foreground); font-size: 12px; }
-.transcripts-workspace { display: grid; grid-template-columns: 290px minmax(0, 1fr); flex: 1; min-height: 0; }
-.transcripts-library { min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--border); }
+.transcripts-workspace { display: grid; grid-template-columns: var(--transcripts-library-width, 290px) minmax(0, 1fr); flex: 1; min-height: 0; }
+.transcripts-library { position: relative; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--border); }
 .transcripts-toolbar { display: flex; align-items: center; gap: 8px; padding: 14px 12px; border-bottom: 1px solid var(--border); }
 .transcripts-toolbar > svg { width: 16px; height: 16px; color: var(--muted-foreground); }
 .transcripts-toolbar select { flex: 1; width: 0; min-height: 30px; font-size: 12px; color: var(--foreground); background: var(--background); border: 0; }

@@ -38,6 +38,8 @@ import { Button } from "./ui/button";
 import { RecordingBookmarks } from "./RecordingBookmarks";
 import { SaveTranscriptDialog } from "./NoteDialogs";
 import { api, type Recording } from "@/lib/api";
+import { aiSettingsApi } from "@/lib/ai-settings";
+import { askRecordings, type AiAnswer } from "@/lib/recording-ai";
 import { apiUrl, authenticatedHeaders, getRuntime } from "@/lib/runtime";
 import {
   exportDocument,
@@ -82,6 +84,11 @@ export function RecordingPreview({
   }, [recording?.segments]);
   const [audioError, setAudioError] = useState('');
   const [audioAttempt, setAudioAttempt] = useState(0);
+  const [aiAnswers, setAiAnswers] = useState<AiAnswer[]>([]);
+  const [aiStage, setAiStage] = useState("");
+  const [aiError, setAiError] = useState("");
+  const [aiConversationId] = useState(() => crypto.randomUUID());
+  const aiAbort = useRef<AbortController | null>(null);
   const notesRevision = useRef<number | null>(null);
   const notesBase = useRef("");
   const container = useRef<HTMLDivElement>(null),
@@ -184,8 +191,52 @@ export function RecordingPreview({
   const canDownloadAudio = !!recording && (!!audioUrl.current || getRuntime().mode !== 'browser');
   const seek = (seconds: number) =>
     wave.current?.setTime(Math.max(0, Math.min(duration, seconds)));
-  const ask = (prompt: string) =>
-    navigate(`/ai?${new URLSearchParams({ recording: id, question: prompt })}`);
+  useEffect(() => () => aiAbort.current?.abort(), []);
+  const ask = async (prompt: string) => {
+    const trimmed = prompt.trim();
+    if (!trimmed || aiAbort.current) return;
+    setTab("AI Summary");
+    setAiError("");
+    setAiStage("context");
+    const controller = new AbortController();
+    aiAbort.current = controller;
+    try {
+      let expectedProvider = "";
+      try {
+        const settings = await aiSettingsApi.get();
+        expectedProvider = settings.chatProvider;
+      } catch {
+        /* server resolves default provider if settings fetch fails */
+      }
+      const answer = await askRecordings(
+        {
+          id: crypto.randomUUID(),
+          conversationId: aiConversationId,
+          question: trimmed,
+          recordingIds: [id],
+          consent: true,
+          expectedProvider,
+        },
+        (stage) => {
+          if (!controller.signal.aborted) setAiStage(stage);
+        },
+        controller.signal,
+      );
+      if (!controller.signal.aborted) {
+        setAiAnswers((rows) => [...rows, answer]);
+        setQuestion("");
+      }
+    } catch (e) {
+      if (!controller.signal.aborted) {
+        setAiError(e instanceof Error ? e.message : t("AI request failed."));
+      }
+    } finally {
+      if (aiAbort.current === controller) {
+        aiAbort.current = null;
+        setAiStage("");
+      }
+    }
+  };
   const saveNotes = async () => {
     if (!recording) return;
     setBusy(true);
@@ -541,25 +592,68 @@ export function RecordingPreview({
             </div>
           ))}
         {tab === "AI Summary" && (
-          <div className="markdown-document">
+          <div className="markdown-document preview-ai-panel">
+            {aiError && (
+              <p className="device-error" role="alert">
+                {aiError}
+              </p>
+            )}
+            {aiAnswers.map((answer) => (
+              <article key={answer.id} className="preview-ai-answer">
+                <div className="preview-ai-answer-head">
+                  <strong>{answer.question}</strong>
+                  <button
+                    type="button"
+                    className="preview-ai-copy"
+                    title={t("Copy answer")}
+                    aria-label={t("Copy answer")}
+                    onClick={() => {
+                      void navigator.clipboard
+                        .writeText(answer.answer)
+                        .then(() => setNotice(t("Copied")))
+                        .catch(() => setError(t("Clipboard unavailable.")));
+                    }}
+                  >
+                    <Copy />
+                  </button>
+                </div>
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                  {answer.answer}
+                </ReactMarkdown>
+              </article>
+            ))}
+            {aiStage && (
+              <div className="preview-ai-progress" role="status">
+                <Loader2 className="animate-spin" />
+                <span>{t("Generating AI response...")}</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => aiAbort.current?.abort()}
+                >
+                  {t("Cancel")}
+                </Button>
+              </div>
+            )}
             {recording?.summary ? (
               <ReactMarkdown remarkPlugins={[remarkGfm]}>
                 {recording.summary}
               </ReactMarkdown>
-            ) : (
+            ) : !aiAnswers.length && !aiStage ? (
               <div className="preview-empty">
                 <AlignLeft />
                 <p>{t("No saved summary yet.")}</p>
                 <Button
                   disabled={!recording?.transcriptText}
                   onClick={() =>
-                    ask(t("Summarize this recording with source citations."))
+                    void ask(t("Summarize this recording with source citations."))
                   }
                 >
                   <AlignLeft />{t("Summarize recording")}
                 </Button>
               </div>
-            )}
+            ) : null}
           </div>
         )}
         {tab === "Notes" && (
@@ -639,22 +733,22 @@ export function RecordingPreview({
             type="submit"
             title={t("Ask AI")}
             aria-label={t("Ask AI")}
-            disabled={!question.trim() || !recording?.transcriptText}
+            disabled={!question.trim() || !recording?.transcriptText || !!aiStage}
           >
-            <ArrowUp />
+            {aiStage ? <Loader2 className="animate-spin" /> : <ArrowUp />}
           </button>
         </form>
         <div className="preview-ai-actions">
           <button
-            disabled={!recording?.transcriptText}
-            onClick={() => ask(t("Summarize this meeting with source citations."))}
+            disabled={!recording?.transcriptText || !!aiStage}
+            onClick={() => void ask(t("Summarize this meeting with source citations."))}
           >
             <AlignLeft />{t("Summary")}
           </button>
           <button
-            disabled={!recording?.transcriptText}
+            disabled={!recording?.transcriptText || !!aiStage}
             onClick={() =>
-              ask(
+              void ask(
                 t("Extract explicitly mentioned action items with source citations."),
               )
             }

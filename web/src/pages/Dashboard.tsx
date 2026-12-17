@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
 } from "react";
 import {
   Link,
@@ -42,6 +43,8 @@ import { PlaudImportDialog } from "@/components/PlaudImportDialog";
 import { RecordingPreview } from "@/components/RecordingPreview";
 import { WorkspaceTiles } from "@/components/WorkspaceTiles";
 import { RecordingTagsDialog } from "@/components/RecordingTagsDialog";
+import { ResizeHandle } from "@/components/ResizeHandle";
+import { useResizableWidth } from "@/hooks/useResizableWidth";
 import { Button } from "@/components/ui/button";
 import { api, type Recording } from "@/lib/api";
 import { formatDuration } from "@/lib/utils";
@@ -86,6 +89,49 @@ export function Dashboard() {
   const [tagRefresh, setTagRefresh] = useState(0);
   const tagEditorOpen = useRef(false);
   const tagReturnFocus = useRef<HTMLElement | null>(null);
+  const previewPane = useResizableWidth("recordings-preview", 430, 280, 760);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [renamingBusy, setRenamingBusy] = useState(false);
+  const renameCancelled = useRef(false);
+  const startRename = (row: Recording) => {
+    if (retention !== "active") return;
+    renameCancelled.current = false;
+    setRenamingId(row.id);
+    setRenameDraft(row.title);
+  };
+  const cancelRename = () => {
+    renameCancelled.current = true;
+    setRenamingId(null);
+    setRenameDraft("");
+  };
+  const commitRename = async (row: Recording) => {
+    if (renameCancelled.current || renamingBusy || renamingId !== row.id) return;
+    const trimmed = renameDraft.trim();
+    if (!trimmed || trimmed === row.title) {
+      setRenamingId(null);
+      return;
+    }
+    setRenamingBusy(true);
+    setError("");
+    try {
+      const updated = await api.updateRecording(row.id, {
+        title: trimmed,
+        revision: row.revision,
+      });
+      setRecordings((current) =>
+        current.map((item) =>
+          item.id === row.id ? { ...item, ...updated } : item,
+        ),
+      );
+      setTagRefresh((value) => value + 1);
+      setRenamingId(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t("Could not rename recording."));
+    } finally {
+      setRenamingBusy(false);
+    }
+  };
   const editTags = (row: Recording) => {
     tagReturnFocus.current = document.getElementById(`recording-open-${row.id}`);
     tagEditorOpen.current = true;
@@ -201,6 +247,16 @@ export function Dashboard() {
       if (ticket === revision.current) setLoading(false);
     }
   };
+  const trash = async (row: Recording) => {
+    try {
+      await api.trashRecording(row.id);
+      setRecordings((current) => current.filter((item) => item.id !== row.id));
+      if (selected === row.id) setSelected("");
+      window.dispatchEvent(new Event("plaud:sync-complete"));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
   const restore = async (id: string) => {
     try {
       await api.restoreRecording(id);
@@ -268,6 +324,7 @@ export function Dashboard() {
       )}
       <div
         className={`studio-columns ${retention === "trash" ? "trash-layout" : ""}`}
+        style={{ "--studio-preview-width": `${previewPane.width}px` } as CSSProperties}
       >
         <section className="studio-library" aria-label={t("Recording library")}>
           <header className="studio-library-heading">
@@ -414,26 +471,71 @@ export function Dashboard() {
                   data-recording-id={row.id}
                   className={`studio-recording ${activeId === row.id && retention === "active" ? "selected" : ""}`}
                 >
-                  <button
-                    id={`recording-open-${row.id}`}
-                    className="studio-row-main"
-                    onClick={() => choose(row.id)}
-                    aria-label={t("Open {title}", { title: row.title })}
-                    aria-pressed={activeId === row.id}
-                  >
-                    <span className="studio-source-icon">
-                      {row.sourceProvider === "plaud" ? (
-                        <FileAudio />
-                      ) : ["opennotes", "mobile", "microphone"].includes(
-                          row.sourceProvider || "",
-                        ) ? (
-                        <Mic />
-                      ) : (
-                        <Play />
-                      )}
-                    </span>
-                    <strong>{row.title}</strong>
-                  </button>
+                  {renamingId === row.id ? (
+                    <div className="studio-row-main studio-row-renaming">
+                      <span className="studio-source-icon">
+                        {row.sourceProvider === "plaud" ? (
+                          <FileAudio />
+                        ) : ["opennotes", "mobile", "microphone"].includes(
+                            row.sourceProvider || "",
+                          ) ? (
+                          <Mic />
+                        ) : (
+                          <Play />
+                        )}
+                      </span>
+                      <input
+                        className="studio-rename-input"
+                        autoFocus
+                        value={renameDraft}
+                        maxLength={200}
+                        disabled={renamingBusy}
+                        aria-label={t("Rename recording")}
+                        onFocus={(e) => e.currentTarget.select()}
+                        onChange={(e) => setRenameDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            void commitRename(row);
+                          } else if (e.key === "Escape") {
+                            e.preventDefault();
+                            cancelRename();
+                          }
+                        }}
+                        onBlur={() => void commitRename(row)}
+                        onClick={(e) => e.stopPropagation()}
+                      />
+                    </div>
+                  ) : (
+                    <button
+                      id={`recording-open-${row.id}`}
+                      className="studio-row-main"
+                      onClick={() => choose(row.id)}
+                      onDoubleClick={(e) => {
+                        if (retention === "active") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          startRename(row);
+                        }
+                      }}
+                      title={retention === "active" ? t("Double-click to rename") : undefined}
+                      aria-label={t("Open {title}", { title: row.title })}
+                      aria-pressed={activeId === row.id}
+                    >
+                      <span className="studio-source-icon">
+                        {row.sourceProvider === "plaud" ? (
+                          <FileAudio />
+                        ) : ["opennotes", "mobile", "microphone"].includes(
+                            row.sourceProvider || "",
+                          ) ? (
+                          <Mic />
+                        ) : (
+                          <Play />
+                        )}
+                      </span>
+                      <strong>{row.title}</strong>
+                    </button>
+                  )}
                   <div className="studio-row-tags">
                     {(row.tags.filter((tag) => tag !== "Starred").length
                       ? row.tags.filter((tag) => tag !== "Starred")
@@ -487,9 +589,12 @@ export function Dashboard() {
                           <MoreHorizontal />
                         </DropdownMenu.Trigger>
                         <DropdownMenu.Portal>
-                          <DropdownMenu.Content className="action-menu" align="end" sideOffset={6} onCloseAutoFocus={event => { if (tagEditorOpen.current) event.preventDefault(); }}>
+                          <DropdownMenu.Content className="action-menu" align="end" sideOffset={6} onCloseAutoFocus={event => { if (tagEditorOpen.current || renamingId) event.preventDefault(); }}>
                             <DropdownMenu.Item onSelect={() => choose(row.id)}>
                               <Play />{t("Open preview")}
+                            </DropdownMenu.Item>
+                            <DropdownMenu.Item onSelect={() => startRename(row)}>
+                              <Pencil />{t("Rename")}
                             </DropdownMenu.Item>
                             <DropdownMenu.Item onSelect={() => editTags(row)}>
                               <Tags />{t("Edit tags")}
@@ -507,6 +612,13 @@ export function Dashboard() {
                             >
                               <MessageSquare />{t("Ask AI")}
                             </DropdownMenu.Item>
+                            <DropdownMenu.Separator />
+                            <DropdownMenu.Item
+                              className="destructive"
+                              onSelect={() => void trash(row)}
+                            >
+                              <Trash2 />{t("Move to Trash")}
+                            </DropdownMenu.Item>
                           </DropdownMenu.Content>
                         </DropdownMenu.Portal>
                       </DropdownMenu.Root>
@@ -515,12 +627,15 @@ export function Dashboard() {
                 </article>
                 </ContextMenu.Trigger>
                 <ContextMenu.Portal>
-                  <ContextMenu.Content className="action-menu" onCloseAutoFocus={event => { if (tagEditorOpen.current) event.preventDefault(); }}>
+                  <ContextMenu.Content className="action-menu" onCloseAutoFocus={event => { if (tagEditorOpen.current || renamingId) event.preventDefault(); }}>
                     <ContextMenu.Item onSelect={() => choose(row.id)}><Play />{t("Open preview")}</ContextMenu.Item>
+                    <ContextMenu.Item onSelect={() => startRename(row)}><Pencil />{t("Rename")}</ContextMenu.Item>
                     <ContextMenu.Item onSelect={() => editTags(row)}><Tags />{t("Edit tags")}</ContextMenu.Item>
                     <CollectionContextSubmenu {...collectionMenu(row)} />
                     <ContextMenu.Item onSelect={() => navigate(`/recording/${row.id}`)}><Pencil />{t("Edit recording")}</ContextMenu.Item>
                     <ContextMenu.Item onSelect={() => navigate(`/ai?recording=${row.id}`)}><MessageSquare />{t("Ask AI")}</ContextMenu.Item>
+                    <ContextMenu.Separator />
+                    <ContextMenu.Item className="destructive" onSelect={() => void trash(row)}><Trash2 />{t("Move to Trash")}</ContextMenu.Item>
                   </ContextMenu.Content>
                 </ContextMenu.Portal>
                 </ContextMenu.Root>
@@ -538,22 +653,32 @@ export function Dashboard() {
             </Button>
           )}
         </section>
-        {wide &&
-          (activeId && retention === "active" ? (
-            <RecordingPreview
-              key={activeId}
-              id={activeId}
-              metadataRefresh={tagRefresh}
-              onUpdated={() => void load()}
+        {wide && retention === "active" && (
+          <div className="studio-preview-pane">
+            <ResizeHandle
+              width={previewPane.width}
+              onChange={previewPane.setWidth}
+              onReset={previewPane.reset}
+              min={previewPane.min}
+              max={previewPane.max}
+              label={t("Resize preview panel")}
+              edge="left"
             />
-          ) : (
-            retention === "active" && (
+            {activeId ? (
+              <RecordingPreview
+                key={activeId}
+                id={activeId}
+                metadataRefresh={tagRefresh}
+                onUpdated={() => void load()}
+              />
+            ) : (
               <div className="studio-preview-empty">
                 <FileAudio />
                 <p>{t("Select a recording")}</p>
               </div>
-            )
-          ))}
+            )}
+          </div>
+        )}
       </div>
       {tagRecording && <RecordingTagsDialog recording={tagRecording} onClose={closeTags} onSaved={updated => {
         invalidate();

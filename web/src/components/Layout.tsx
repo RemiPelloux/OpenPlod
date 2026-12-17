@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Bell,
   Bluetooth,
+  ChevronLeft,
   ChevronRight,
   FileText,
   Folder,
@@ -40,17 +41,73 @@ import { useTheme } from "@/hooks/useTheme";
 import { buildInfo, buildLabel } from "@/lib/build-info";
 import { knowledgeApi, type RecordingCollection } from "@/lib/knowledge";
 import { COLLECTIONS_EVENT } from "./RecordingCollections";
+import { ResizeHandle } from "./ResizeHandle";
+import { useResizableWidth } from "@/hooks/useResizableWidth";
 import { t } from "@/i18n";
 
 // Functions, not constants, so the labels follow the current language.
-const desktopNav = () => [
-  { to: "/", icon: Home, label: t("Home") },
-  { to: "/recordings", icon: FolderHeart, label: t("Recordings") },
-  { to: "/transcripts", icon: FileText, label: t("Transcripts") },
-  { to: "/notes", icon: NotebookPen, label: t("Documents") },
-  { to: "/ai", icon: MessageSquare, label: t("AI Chat") },
-  { to: "/automations", icon: Wand2, label: t("Automations") },
+type DesktopNavItem = {
+  id: string;
+  to: string;
+  icon: typeof Home;
+  label: string;
+  end?: boolean;
+};
+
+const desktopNav = (): DesktopNavItem[] => [
+  { id: "home", to: "/", icon: Home, label: t("Home"), end: true },
+  { id: "recordings", to: "/recordings", icon: FolderHeart, label: t("Recordings") },
+  { id: "transcripts", to: "/transcripts", icon: FileText, label: t("Transcripts") },
+  { id: "notes", to: "/notes", icon: NotebookPen, label: t("Documents") },
+  { id: "ai", to: "/ai", icon: MessageSquare, label: t("AI Chat") },
+  { id: "automations", to: "/automations", icon: Wand2, label: t("Automations") },
+  { id: "import", to: "/import", icon: Upload, label: t("Import") },
+  { id: "devices", to: "/devices", icon: Bluetooth, label: t("Plaud Device") },
+  { id: "android", to: "/android", icon: Smartphone, label: "Android" },
+  { id: "developer", to: "/developer", icon: Workflow, label: "API & MCP" },
 ];
+
+const SIDEBAR_ORDER_KEY = "openplod.sidebar.order";
+const SIDEBAR_COLLAPSED_KEY = "openplod.sidebar.collapsed";
+
+function loadSidebarOrder(): string[] {
+  try {
+    const raw = localStorage.getItem(SIDEBAR_ORDER_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadSidebarCollapsed(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function SidebarTip({
+  collapsed,
+  label,
+  children,
+}: {
+  collapsed: boolean;
+  label: string;
+  children: ReactElement;
+}) {
+  if (!collapsed) return children;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent side="right" sideOffset={10}>
+        {label}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
 
 const mobileNav = () => [
   { to: "/", icon: FolderHeart, label: t("Recordings") },
@@ -71,6 +128,52 @@ export function Layout() {
   const activeCollection = libraryParams?.get("collection") ?? null;
   const libraryView = libraryParams ? libraryParams.get("view") ?? (activeCollection ? "collection" : null) : null;
   const [collections, setCollections] = useState<RecordingCollection[]>([]);
+  const sidebarPane = useResizableWidth("sidebar", 230, 170, 420);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(loadSidebarCollapsed);
+  const [navOrder, setNavOrder] = useState<string[]>(loadSidebarOrder);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
+  const toggleSidebar = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? "1" : "0");
+      } catch {
+        /* ignore unavailable storage */
+      }
+      return next;
+    });
+  };
+  const orderedDesktopNav = (() => {
+    const items = desktopNav();
+    if (!navOrder.length) return items;
+    const byId = new Map(items.map((item) => [item.id, item]));
+    const result: DesktopNavItem[] = [];
+    for (const id of navOrder) {
+      const found = byId.get(id);
+      if (found) {
+        result.push(found);
+        byId.delete(id);
+      }
+    }
+    for (const remaining of byId.values()) result.push(remaining);
+    return result;
+  })();
+  const reorderNav = (sourceId: string, targetId: string) => {
+    if (!sourceId || sourceId === targetId) return;
+    const ids = orderedDesktopNav.map((item) => item.id);
+    const from = ids.indexOf(sourceId);
+    const to = ids.indexOf(targetId);
+    if (from === -1 || to === -1) return;
+    ids.splice(from, 1);
+    ids.splice(to, 0, sourceId);
+    setNavOrder(ids);
+    try {
+      localStorage.setItem(SIDEBAR_ORDER_KEY, JSON.stringify(ids));
+    } catch {
+      /* ignore unavailable storage */
+    }
+  };
   useEffect(() => {
     let disposed = false;
     const load = () => knowledgeApi.collections().then(rows => { if (!disposed) setCollections(rows); }).catch(() => {});
@@ -146,117 +249,157 @@ export function Layout() {
   const handleSync = () => navigate("/devices");
 
   return (
-    <TooltipProvider>
+    <TooltipProvider delayDuration={120}>
       {!captureMode && <OnboardingGate />}
       <div className="app-shell">
-        <aside className="desktop-sidebar">
+        <aside
+          className={`desktop-sidebar ${sidebarCollapsed ? "is-collapsed" : ""}`}
+          style={{ "--sidebar-width": `${sidebarPane.width}px` } as CSSProperties}
+        >
           <div className="sidebar-brand">
             <Brand />
+            <SidebarTip
+              collapsed={sidebarCollapsed}
+              label={sidebarCollapsed ? t("Expand sidebar") : t("Collapse sidebar")}
+            >
+              <button
+                type="button"
+                className="sidebar-toggle"
+                onClick={toggleSidebar}
+                aria-label={sidebarCollapsed ? t("Expand sidebar") : t("Collapse sidebar")}
+                aria-expanded={!sidebarCollapsed}
+              >
+                {sidebarCollapsed ? <ChevronRight /> : <ChevronLeft />}
+              </button>
+            </SidebarTip>
           </div>
           <nav className="sidebar-nav" aria-label={t("Main navigation")}>
-            {desktopNav().map(({ to, icon: Icon, label }) => (
-              <NavLink
-                key={to}
-                to={to}
-                end={to === "/"}
-                className={({ isActive }) =>
-                  `nav-item ${isActive && !(to === "/recordings" && libraryView) ? "active" : ""}`
+            {orderedDesktopNav.map(({ id, to, icon: Icon, label, end }) => (
+              <SidebarTip
+                key={id}
+                collapsed={sidebarCollapsed}
+                label={
+                  to === "/recordings" && recordingCount !== null
+                    ? `${label} (${recordingCount})`
+                    : label
                 }
               >
-                <Icon aria-hidden="true" />
-                <span>{label}</span>
-                {to === "/recordings" && recordingCount !== null && (
-                  <small className="nav-count">{recordingCount}</small>
-                )}
-              </NavLink>
+                <NavLink
+                  to={to}
+                  end={end}
+                  draggable
+                  onDragStart={(event) => {
+                    setDraggingId(id);
+                    event.dataTransfer.effectAllowed = "move";
+                    event.dataTransfer.setData("text/plain", id);
+                  }}
+                  onDragOver={(event) => {
+                    if (!draggingId || draggingId === id) return;
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = "move";
+                    if (dragOverId !== id) setDragOverId(id);
+                  }}
+                  onDragLeave={() => {
+                    if (dragOverId === id) setDragOverId(null);
+                  }}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    const sourceId = draggingId || event.dataTransfer.getData("text/plain");
+                    reorderNav(sourceId, id);
+                    setDraggingId(null);
+                    setDragOverId(null);
+                  }}
+                  onDragEnd={() => {
+                    setDraggingId(null);
+                    setDragOverId(null);
+                  }}
+                  className={({ isActive }) =>
+                    `nav-item ${isActive && !(to === "/recordings" && libraryView) ? "active" : ""} ${draggingId === id ? "is-dragging" : ""} ${dragOverId === id ? "is-drag-over" : ""}`
+                  }
+                >
+                  <Icon aria-hidden="true" />
+                  <span>{label}</span>
+                  {to === "/recordings" && recordingCount !== null && (
+                    <small className="nav-count">{recordingCount}</small>
+                  )}
+                </NavLink>
+              </SidebarTip>
             ))}
-            <NavLink
-              to="/import"
-              className={({ isActive }) =>
-                `nav-item ${isActive ? "active" : ""}`
-              }
-            >
-              <Upload />
-              <span>{t("Import")}</span>
-            </NavLink>
-            <NavLink
-              to="/devices"
-              className={({ isActive }) =>
-                `nav-item ${isActive ? "active" : ""}`
-              }
-            >
-              <Bluetooth />
-              <span>{t("Plaud Device")}</span>
-            </NavLink>
-            <Link
-              to="/android"
-              aria-current={location.pathname === '/android' ? 'page' : undefined}
-              className={`nav-item ${location.pathname === "/android" ? "active" : ""}`}
-            >
-              <Smartphone />
-              <span>Android</span>
-            </Link>
-            <NavLink
-              to="/developer"
-              className={({ isActive }) =>
-                `nav-item ${isActive ? "active" : ""}`
-              }
-            >
-              <Workflow />
-              <span>API &amp; MCP</span>
-            </NavLink>
           </nav>
           <div className="sidebar-actions">
-            <Link
-              to="/recordings?view=starred"
-              aria-current={libraryView === 'starred' ? 'page' : undefined}
-              className={`nav-item ${libraryView === "starred" ? "active" : ""}`}
-            >
-              <Star />
-              <span>{t("Starred")}</span>
-            </Link>
-            <Link
-              to="/recordings?view=trash"
-              aria-current={libraryView === 'trash' ? 'page' : undefined}
-              className={`nav-item ${libraryView === "trash" ? "active" : ""}`}
-            >
-              <Trash2 />
-              <span>{t("Trash")}</span>
-            </Link>
+            <SidebarTip collapsed={sidebarCollapsed} label={t("Starred")}>
+              <Link
+                to="/recordings?view=starred"
+                aria-current={libraryView === 'starred' ? 'page' : undefined}
+                className={`nav-item ${libraryView === "starred" ? "active" : ""}`}
+              >
+                <Star />
+                <span>{t("Starred")}</span>
+              </Link>
+            </SidebarTip>
+            <SidebarTip collapsed={sidebarCollapsed} label={t("Trash")}>
+              <Link
+                to="/recordings?view=trash"
+                aria-current={libraryView === 'trash' ? 'page' : undefined}
+                className={`nav-item ${libraryView === "trash" ? "active" : ""}`}
+              >
+                <Trash2 />
+                <span>{t("Trash")}</span>
+              </Link>
+            </SidebarTip>
             {collections.length > 0 && (
               <nav className="sidebar-collections" aria-label={t("Recording collections")}>
                 <small>{t("Collections")}</small>
                 {collections.slice(0, 30).map(collection => (
-                  <Link
+                  <SidebarTip
                     key={collection.id}
-                    to={`/recordings?collection=${collection.id}`}
-                    aria-current={activeCollection === collection.id ? "page" : undefined}
-                    className={`nav-item ${activeCollection === collection.id ? "active" : ""}`}
-                    title={collection.name}
+                    collapsed={sidebarCollapsed}
+                    label={`${collection.name} (${collection.recordingCount})`}
                   >
-                    <Folder />
-                    <span>{collection.name}</span>
-                    <small className="nav-count">{collection.recordingCount}</small>
-                  </Link>
+                    <Link
+                      to={`/recordings?collection=${collection.id}`}
+                      aria-current={activeCollection === collection.id ? "page" : undefined}
+                      className={`nav-item ${activeCollection === collection.id ? "active" : ""}`}
+                      title={sidebarCollapsed ? undefined : collection.name}
+                    >
+                      <Folder />
+                      <span>{collection.name}</span>
+                      <small className="nav-count">{collection.recordingCount}</small>
+                    </Link>
+                  </SidebarTip>
                 ))}
               </nav>
             )}
             <div className="vault-state">
               <HardDrive />
-              {runtime.mode === "desktop"
-                ? t("Local recording vault")
-                : t("OpenPlod workspace")}
-            </div>
-            <NavLink to="/settings" className="workspace-profile">
-              <span className="profile-avatar">
-                <UserRound />
-              </span>
               <span>
-                {t("Local workspace")}<small>{t("Settings")}</small>
+                {runtime.mode === "desktop"
+                  ? t("Local recording vault")
+                  : t("OpenPlod workspace")}
               </span>
-              <ChevronRight />
-            </NavLink>
+            </div>
+            <SidebarTip collapsed={sidebarCollapsed} label={t("Settings")}>
+              <NavLink to="/settings" className="workspace-profile">
+                <span className="profile-avatar">
+                  <UserRound />
+                </span>
+                <span className="workspace-profile-copy">
+                  {t("Local workspace")}<small>{t("Settings")}</small>
+                </span>
+                <ChevronRight />
+              </NavLink>
+            </SidebarTip>
           </div>
+          {!sidebarCollapsed && (
+            <ResizeHandle
+              width={sidebarPane.width}
+              onChange={sidebarPane.setWidth}
+              onReset={sidebarPane.reset}
+              min={sidebarPane.min}
+              max={sidebarPane.max}
+              label={t("Resize sidebar")}
+            />
+          )}
         </aside>
 
         <div className="app-content">

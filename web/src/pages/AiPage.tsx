@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -7,6 +7,8 @@ import { Archive, ArrowUp, ChevronDown, Download, FileAudio, Loader2, MessageSqu
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { ResizeHandle } from '@/components/ResizeHandle'
+import { useResizableWidth } from '@/hooks/useResizableWidth'
 import { api, type TranscriptDocument } from '@/lib/api'
 import { aiRequest, askRecordings, conversationExport, type AiAnswer, type AiConversation, type AiConversationContext } from '@/lib/recording-ai'
 import { exportDocument } from '@/lib/document-export'
@@ -26,6 +28,19 @@ const prompts = () => [
 ]
 const sourceTime = (start: number | null, end?: number | null) => start === null ? '' : `${formatDuration(start)}${end !== null && end !== undefined && end > start ? `–${formatDuration(end)}` : ''}`
 
+const AI_CONSENT_KEY = 'openplod.ai.consent'
+function loadAiConsent(): boolean {
+  try {
+    const saved = localStorage.getItem(AI_CONSENT_KEY)
+    return saved === null ? true : saved === '1'
+  } catch {
+    return true
+  }
+}
+function saveAiConsent(value: boolean) {
+  try { localStorage.setItem(AI_CONSENT_KEY, value ? '1' : '0') } catch { /* ignore */ }
+}
+
 export function AiPage() {
   const [params] = useSearchParams()
   const [recordings, setRecordings] = useState<TranscriptDocument[]>([])
@@ -34,7 +49,9 @@ export function AiPage() {
   const [conversations, setConversations] = useState<AiConversation[]>([])
   const [answers, setAnswers] = useState<AiAnswer[]>([])
   const [question, setQuestion] = useState(() => (params.get('question') || '').slice(0, 4000))
-  const [consent, setConsent] = useState(false)
+  const [consent, setConsentState] = useState<boolean>(loadAiConsent)
+  const setConsent = (value: boolean) => { setConsentState(value); saveAiConsent(value) }
+  const contextPane = useResizableWidth('ai-context', 270, 200, 560)
   const [provider, setProvider] = useState('')
   const [analysisProvider, setAnalysisProvider] = useState('')
   useEffect(() => { let active = true; aiSettingsApi.get().then(value => { if (active) { setProvider(value.chatProvider); setAnalysisProvider(value.analysisProvider) } }).catch(() => {}); return () => { active = false } }, [])
@@ -96,12 +113,13 @@ export function AiPage() {
   }
   useEffect(() => { if (answers.length || stage) end.current?.scrollIntoView({ block: 'nearest' }) }, [answers, stage])
   const fresh = () => { request.current++; active.current?.abort(); active.current = null; setStage(''); setOpening(false); setConversationId(crypto.randomUUID()); setAnswers([]); setError(''); setPinned([]); setContextNote(''); setSavedNote(''); setContextError('') }
-  const send = async () => {
-    if (active.current || opening || loading || !question.trim() || !consent) return
+  const send = async (overrideQuestion?: string) => {
+    const text = (overrideQuestion ?? question).trim()
+    if (active.current || opening || loading || !text || !consent) return
     const controller = new AbortController(); active.current = controller; const ticket = ++request.current
     setError(''); setStage(selected.length ? 'context' : 'retrieval')
     try {
-      const answer = await askRecordings({ id: crypto.randomUUID(), conversationId, question, recordingIds: selected, consent: true, expectedProvider: provider }, value => { if (ticket === request.current) setStage(value) }, controller.signal)
+      const answer = await askRecordings({ id: crypto.randomUUID(), conversationId, question: text, recordingIds: selected, consent: true, expectedProvider: provider }, value => { if (ticket === request.current) setStage(value) }, controller.signal)
       if (ticket !== request.current) return
       setAnswers(rows => [...rows, answer]); setQuestion('')
       setHistoryRefresh(value => value + 1)
@@ -142,7 +160,7 @@ export function AiPage() {
       : pinned.length ? t('Allow transcript passages found across your recordings and pinned recordings to be sent to {provider}.', { provider: provider || t('the configured provider') }) : t('Allow transcript passages found across your recordings to be sent to {provider}.', { provider: provider || t('the configured provider') })
   return <div className={`ai-page ${panelOpen ? 'panel-open' : ''}`}>
     <header className="ai-heading"><div><h1>{t('AI Chat')}</h1><span className="capitalize">{provider || t('Provider unavailable')}</span></div><div className="ai-heading-actions"><IconButton label={t('Toggle sources and history')} aria-expanded={panelOpen} aria-controls="ai-context-panel" onClick={() => setPanelOpen(v => !v)}><ListTree /></IconButton><Button variant="outline" size="sm" onClick={() => { fresh(); setQuestion(''); composer.current?.focus() }}><Plus />{t('New conversation')}</Button></div></header>
-    <div className="ai-workspace">
+    <div className="ai-workspace" style={{ '--ai-context-width': `${contextPane.width}px` } as CSSProperties}>
       <aside id="ai-context-panel" className="ai-context" aria-label={t('Recording context')}>
         <div className="ai-panel-toolbar"><ToggleGroup type="single" value={panel} onValueChange={v => { if (v) setPanel(v) }} aria-label={t('Chat sidebar')}><ToggleGroupItem value="sources"><FileAudio />{t('Sources')}</ToggleGroupItem><ToggleGroupItem value="history"><History />{t('History')}</ToggleGroupItem><ToggleGroupItem value="topics"><Sparkles />{t('Topics')}</ToggleGroupItem></ToggleGroup></div>
         {panel === 'sources' ? <>
@@ -179,11 +197,12 @@ export function AiPage() {
           </div>)}
         {!conversations.length && !historyError && <p className="ai-empty-copy">{showArchived ? t('No archived conversations.') : t('No saved conversations.')}</p>}</div>
         : <TopicsPanel provider={analysisProvider} />}
+        <ResizeHandle width={contextPane.width} onChange={contextPane.setWidth} onReset={contextPane.reset} min={contextPane.min} max={contextPane.max} label={t('Resize panel')} />
       </aside>
       <section className="ai-conversation" aria-label={t('Conversation')}>
         <div className="ai-messages">
           {opening && <div className="ai-progress" role="status"><Loader2 className="animate-spin" />{t('Opening conversation')}</div>}
-          {!answers.length && !stage && !opening && <div className="ai-empty"><MessageSquare /><h2>{selected.length ? t('What would you like to know?') : t('Ask across all your recordings')}</h2><button className="ai-source-shortcut" onClick={() => { setPanel('sources'); setPanelOpen(true) }}><FileAudio />{selected.length ? tn(selected.length, '{count} source selected', '{count} sources selected') : t('Or choose transcript sources')}<ChevronDown /></button>{selected.length > 0 && <div className="ai-prompts">{prompts().map(({ label, prompt, icon: Icon }) => <button key={label} onClick={() => { setQuestion(prompt); composer.current?.focus() }}><Icon />{label}</button>)}</div>}</div>}
+          {!answers.length && !stage && !opening && <div className="ai-empty"><MessageSquare /><h2>{selected.length ? t('What would you like to know?') : t('Ask across all your recordings')}</h2><button className="ai-source-shortcut" onClick={() => { setPanel('sources'); setPanelOpen(true) }}><FileAudio />{selected.length ? tn(selected.length, '{count} source selected', '{count} sources selected') : t('Or choose transcript sources')}<ChevronDown /></button>{selected.length > 0 && <div className="ai-prompts">{prompts().map(({ label, prompt, icon: Icon }) => <button key={label} onClick={() => { if (consent && provider) { void send(prompt) } else { setQuestion(prompt); composer.current?.focus() } }}><Icon />{label}</button>)}</div>}</div>}
           {answers.map((answer, index) => <article key={answer.id} className="ai-answer">
             <h2>{answer.question}</h2>
             <div className="markdown-document"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ img: () => null, a: ({ children }) => <span>{children}</span> }}>{answer.answer}</ReactMarkdown></div>
@@ -215,7 +234,8 @@ function TopicsPanel({ provider }: { provider: string }) {
   const [days, setDays] = useState(30)
   const [topics, setTopics] = useState<TopicCandidate[] | null>(null)
   const [count, setCount] = useState(0)
-  const [consent, setConsent] = useState(false)
+  const [consent, setConsentState] = useState<boolean>(loadAiConsent)
+  const setConsent = (value: boolean) => { setConsentState(value); saveAiConsent(value) }
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [summary, setSummary] = useState<TopicSummary | null>(null)

@@ -2,8 +2,8 @@
 .notes-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 60px; padding: 8px 14px; border-bottom: 1px solid var(--border); grid-column: 1 / 3; grid-row: 1; }
 .notes-heading > div { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .notes-heading h1 { font-size: 24px; font-weight: 650; }
-.notes-columns { display: grid; grid-template-columns: 180px 270px minmax(0, 1fr); grid-template-rows: 60px minmax(0, 1fr); flex: 1; min-height: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
-.notes-folders { grid-column: 1; grid-row: 2; padding: 12px 8px; min-width: 0; overflow-y: auto; }
+.notes-columns { display: grid; grid-template-columns: var(--notes-folders-width, 180px) var(--notes-list-width, 270px) minmax(0, 1fr); grid-template-rows: 60px minmax(0, 1fr); flex: 1; min-height: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.notes-folders { position: relative; grid-column: 1; grid-row: 2; padding: 12px 8px; min-width: 0; overflow-y: auto; }
 .notes-folders-title { display: flex; justify-content: space-between; align-items: center; padding: 0 4px 8px 8px; font-size: 12px; color: var(--muted-foreground); }
 .notes-folders > button, .notes-folder-tree button, .notes-saved-views button { width: 100%; display: flex; align-items: center; gap: 10px; min-height: 41px; text-align: left; padding: 8px 10px; font-size: 13px; border: 1px solid transparent; border-radius: 5px; }
 .notes-folders button svg { width: 18px; height: 18px; flex-shrink: 0; color: var(--muted-foreground); stroke-width: 1.6; }
@@ -12,7 +12,7 @@
 .notes-folders .selected { background: var(--accent); color: var(--accent-foreground); box-shadow: inset 2px 0 var(--primary); }
 .notes-folders .selected svg { color: var(--primary); }
 .notes-folder-tree { margin: 8px 0; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
-.notes-list { grid-column: 2; grid-row: 2; min-width: 0; border-left: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden; }
+.notes-list { position: relative; grid-column: 2; grid-row: 2; min-width: 0; border-left: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden; }
 .notes-list > header { display: flex; align-items: center; gap: 8px; padding: 10px 14px 8px; min-height: 52px; }
 .notes-list h2 { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .notes-list header > span { font-size: 11px; color: var(--muted-foreground); }
