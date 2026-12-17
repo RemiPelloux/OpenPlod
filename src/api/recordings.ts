@@ -21,6 +21,7 @@ import { StructureStore, StructureStoreError } from '../library/structure-store'
 import { transcriptPdf } from '../library/transcript-pdf';
 import type { TranscriptStructure } from '../library/transcript-ai';
 import { createCustomAction, customActionInput, deleteCustomAction, listCustomActions, runCustomAction, updateCustomAction } from '../library/custom-actions';
+import { mergeRecordings } from '../library/merge-recordings';
 import { BatchManager, summarize } from '../library/batch';
 import { assertFolder, documentBatchOptionsSchema, documentBatchRunner, documentCandidates, estimateDocumentBatch, type DocumentBatchOptions } from '../library/batch-documents';
 import { DocumentGenerationService } from '../organizer/generation';
@@ -175,6 +176,25 @@ app.post('/import', async c => {
     }
   }
   return c.json({ success: true, data: imported }, 201);
+});
+
+const mergeSchema = z.object({
+  recordingIds: z.array(z.string().uuid()).min(2).max(20),
+  title: z.string().trim().max(180).optional(),
+}).strict();
+
+app.post('/merge', async c => {
+  const parsed = mergeSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ success: false, error: 'Select between 2 and 20 recordings to merge.' }, 400);
+  }
+  try {
+    const result = await mergeRecordings(parsed.data);
+    return c.json({ success: true, data: result }, 201);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Could not merge recordings.';
+    return c.json({ success: false, error: message }, /not found|Only active|Select at least|missing/i.test(message) ? 400 : 500);
+  }
 });
 
 app.patch('/:id', async c => {
