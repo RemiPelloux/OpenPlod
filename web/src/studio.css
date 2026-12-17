@@ -684,8 +684,91 @@
   min-width: 0;
   flex: 1;
 }
-.preview-wave > div:first-child {
+.preview-wave-stage {
+  position: relative;
+  padding-top: 10px;
+}
+.preview-wave-stage > div:first-child {
   min-height: 64px;
+}
+.preview-wave-markers {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+.wave-marker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  transform: translateX(-50%);
+  width: 14px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  outline: none;
+}
+.wave-marker-head {
+  width: 8px;
+  height: 8px;
+  margin-top: 1px;
+  border-radius: 2px;
+  transform: rotate(45deg);
+  background: var(--accent-blue, #3b82f6);
+  border: 1.5px solid var(--background);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+  transition: transform 120ms ease, background-color 120ms ease;
+  flex: none;
+}
+.wave-marker.is-plaud .wave-marker-head {
+  background: #f59e0b;
+}
+.wave-marker-line {
+  width: 1.5px;
+  flex: 1;
+  margin-top: 1px;
+  background: color-mix(in srgb, var(--accent-blue, #3b82f6) 55%, transparent);
+  transition: width 120ms ease, background-color 120ms ease;
+}
+.wave-marker.is-plaud .wave-marker-line {
+  background: rgba(245, 158, 11, 0.55);
+}
+.wave-marker:hover .wave-marker-head,
+.wave-marker:focus-visible .wave-marker-head {
+  transform: rotate(45deg) scale(1.28);
+}
+.wave-marker:hover .wave-marker-line,
+.wave-marker:focus-visible .wave-marker-line {
+  width: 2px;
+  background: var(--accent-blue, #3b82f6);
+}
+.wave-marker.is-plaud:hover .wave-marker-line,
+.wave-marker.is-plaud:focus-visible .wave-marker-line {
+  background: #f59e0b;
+}
+.wave-marker-tooltip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 280px;
+  text-align: left;
+}
+.wave-marker-tooltip-time {
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+.wave-marker-tooltip-label {
+  font-size: 12px;
+  line-height: 1.35;
+  white-space: normal;
+  word-break: break-word;
 }
 .preview-times {
   display: flex;

@@ -35,7 +35,13 @@ import { IconButton } from './ui/icon-button';
 import { PlaybackSpeedMenu } from './PlaybackSpeedMenu';
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Button } from "./ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { RecordingBookmarks } from "./RecordingBookmarks";
+import {
+  BOOKMARKS_CHANGED,
+  notifyBookmarksChanged,
+  type RecordingBookmark,
+} from "@/lib/bookmarks";
 import { SaveTranscriptDialog } from "./NoteDialogs";
 import { api, type Recording } from "@/lib/api";
 import { apiUrl, authenticatedHeaders, getRuntime } from "@/lib/runtime";
@@ -82,6 +88,7 @@ export function RecordingPreview({
   }, [recording?.segments]);
   const [audioError, setAudioError] = useState('');
   const [audioAttempt, setAudioAttempt] = useState(0);
+  const [bookmarks, setBookmarks] = useState<RecordingBookmark[]>([]);
   const notesRevision = useRef<number | null>(null);
   const notesBase = useRef("");
   const container = useRef<HTMLDivElement>(null),
@@ -104,6 +111,42 @@ export function RecordingPreview({
       });
     return () => {
       disposed = true;
+    };
+  }, [id, metadataRefresh]);
+  useEffect(() => {
+    const abort = new AbortController();
+    const loadBookmarks = () => {
+      fetch(apiUrl(`/recordings/${id}/bookmarks`), {
+        headers: authenticatedHeaders(),
+        signal: abort.signal,
+      })
+        .then(async (response) => {
+          const data = await response.json();
+          if (response.ok && Array.isArray(data.data)) {
+            setBookmarks(data.data);
+          }
+        })
+        .catch(() => {
+          // Waveform markers are best-effort; errors surface in the Chapters tab.
+        });
+    };
+    const onChanged = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{
+          recordingId?: string;
+          rows?: RecordingBookmark[];
+        }>
+      ).detail;
+      if (detail?.recordingId && detail.recordingId !== id) return;
+      if (Array.isArray(detail?.rows)) setBookmarks(detail.rows);
+      else loadBookmarks();
+    };
+    setBookmarks([]);
+    loadBookmarks();
+    window.addEventListener(BOOKMARKS_CHANGED, onChanged);
+    return () => {
+      abort.abort();
+      window.removeEventListener(BOOKMARKS_CHANGED, onChanged);
     };
   }, [id, metadataRefresh]);
   useEffect(() => {
@@ -273,7 +316,14 @@ export function RecordingPreview({
           label: text.slice(0, 160),
         }),
       });
+      const data = await response.json();
       if (!response.ok) throw new Error(t("Could not save highlight."));
+      if (Array.isArray(data.data)) {
+        setBookmarks(data.data);
+        notifyBookmarksChanged(id, data.data);
+      } else {
+        notifyBookmarksChanged(id);
+      }
       setNotice(t("Highlight saved"));
     } catch (e) {
       setError((e as Error).message);
@@ -363,7 +413,48 @@ export function RecordingPreview({
           )}
         </Button>
         <div className="preview-wave">
-          <div ref={container} />
+          <div className="preview-wave-stage">
+            <div ref={container} />
+            {(duration || recording?.duration || 0) > 0 && bookmarks.length > 0 && (
+              <div className="preview-wave-markers" aria-label={t("Recording markers")}>
+                {bookmarks.map((marker) => {
+                  const total = duration || recording?.duration || 0;
+                  const pct = Math.min(100, Math.max(0, (marker.seconds / total) * 100));
+                  const isPlaud =
+                    marker.label.startsWith("Plaud · ") ||
+                    /^Plaud Highlight #\d+$/.test(marker.label);
+                  return (
+                    <Tooltip key={marker.id}>
+                      <TooltipTrigger asChild>
+                        <button
+                          type="button"
+                          className={`wave-marker${isPlaud ? " is-plaud" : ""}`}
+                          style={{ left: `${pct}%` }}
+                          aria-label={t("Jump to {time}: {label}", {
+                            time: formatDuration(marker.seconds),
+                            label: marker.label,
+                          })}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            seek(marker.seconds);
+                          }}
+                        >
+                          <span className="wave-marker-head" />
+                          <span className="wave-marker-line" />
+                        </button>
+                      </TooltipTrigger>
+                      <TooltipContent side="top" sideOffset={8} className="wave-marker-tooltip">
+                        <span className="wave-marker-tooltip-time">
+                          {formatDuration(marker.seconds)}
+                        </span>
+                        <span className="wave-marker-tooltip-label">{marker.label}</span>
+                      </TooltipContent>
+                    </Tooltip>
+                  );
+                })}
+              </div>
+            )}
+          </div>
           <div className="preview-times">
             <span>{formatDuration(time)}</span>
             <span>{formatDuration(duration || recording?.duration || 0)}</span>

@@ -3,16 +3,26 @@ import { BookmarkPlus, Play, Trash2 } from "@/components/icons"
 import { Button } from './ui/button'
 import { apiUrl, authenticatedHeaders } from '@/lib/runtime'
 import { formatDuration } from '@/lib/utils'
+import { BOOKMARKS_CHANGED, notifyBookmarksChanged, type RecordingBookmark } from '@/lib/bookmarks'
 import { t } from '@/i18n'
-type Bookmark = { id: string; seconds: number; label: string }
 export function RecordingBookmarks({ recordingId, currentTime, seek }: { recordingId: string; currentTime: number; seek: (seconds: number) => void }) {
-  const [rows, setRows] = useState<Bookmark[]>([]), [label, setLabel] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false)
+  const [rows, setRows] = useState<RecordingBookmark[]>([]), [label, setLabel] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false)
   useEffect(() => {
     const abort = new AbortController()
-    fetch(apiUrl(`/recordings/${recordingId}/bookmarks`), { headers: authenticatedHeaders(), signal: abort.signal }).then(async response => {
-      const data = await response.json(); if (!response.ok) throw new Error(data.error); setRows(data.data)
-    }).catch(e => { if (!abort.signal.aborted) setError(e.message) })
-    return () => abort.abort()
+    const load = () => {
+      fetch(apiUrl(`/recordings/${recordingId}/bookmarks`), { headers: authenticatedHeaders(), signal: abort.signal }).then(async response => {
+        const data = await response.json(); if (!response.ok) throw new Error(data.error); setRows(data.data)
+      }).catch(e => { if (!abort.signal.aborted) setError(e.message) })
+    }
+    const onChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ recordingId?: string; rows?: RecordingBookmark[] }>).detail
+      if (detail?.recordingId && detail.recordingId !== recordingId) return
+      if (Array.isArray(detail?.rows)) setRows(detail.rows)
+      else load()
+    }
+    load()
+    window.addEventListener(BOOKMARKS_CHANGED, onChanged)
+    return () => { abort.abort(); window.removeEventListener(BOOKMARKS_CHANGED, onChanged) }
   }, [recordingId])
   const update = async (id?: string) => {
     setBusy(true); setError('')
@@ -20,6 +30,7 @@ export function RecordingBookmarks({ recordingId, currentTime, seek }: { recordi
       const response = await fetch(apiUrl(`/recordings/${recordingId}/bookmarks${id ? `/${id}` : ''}`), { method: id ? 'DELETE' : 'POST', headers: authenticatedHeaders({ 'Content-Type': 'application/json' }),
         body: id ? undefined : JSON.stringify({ id: crypto.randomUUID(), seconds: currentTime, label: label.trim() || t('Bookmark at {time}', { time: formatDuration(currentTime) }) }) })
       const data = await response.json(); if (!response.ok) throw new Error(data.error); setRows(data.data); setLabel('')
+      notifyBookmarksChanged(recordingId, data.data)
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
   return <section><div className="inspector-heading"><span>{t('Bookmarks')}</span><BookmarkPlus /></div>

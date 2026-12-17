@@ -48,11 +48,20 @@ import { forwardRecording } from '../library/forwarding';
 import { queueRecordingProcessing } from '../library/processing';
 import { JobSubmitError, submitTranscription } from '../jobs/submit';
 import { RecordingCollections } from '../knowledge/collections';
+import { syncPlaudHardwareMarkers } from '../sync/plaud-ogg-markers';
 
 const app = new Hono();
 let bookmarkStore: RecordingBookmarks | undefined;
 const bookmarks = () => bookmarkStore ??= new RecordingBookmarks(sqlite);
-app.get('/:id/bookmarks', c => { try { return c.json({ success: true, data: bookmarks().list(c.req.param('id')) }); } catch (e) { return c.json({ success: false, error: 'Recording bookmarks unavailable.' }, 404); } });
+app.get('/:id/bookmarks', c => {
+  try {
+    const id = c.req.param('id');
+    try { syncPlaudHardwareMarkers(sqlite, bookmarks(), id); } catch { /* marker scan is best-effort */ }
+    return c.json({ success: true, data: bookmarks().list(id) });
+  } catch {
+    return c.json({ success: false, error: 'Recording bookmarks unavailable.' }, 404);
+  }
+});
 app.post('/:id/bookmarks', async c => { try { return c.json({ success: true, data: bookmarks().add(c.req.param('id'), await c.req.json()) }); } catch (e) { return c.json({ success: false, error: (e as Error).message }, 400); } });
 app.delete('/:id/bookmarks/:bookmarkId', c => { try { return c.json({ success: true, data: bookmarks().remove(c.req.param('id'), c.req.param('bookmarkId')) }); } catch { return c.json({ success: false, error: 'Bookmark unavailable.' }, 404); } });
 
