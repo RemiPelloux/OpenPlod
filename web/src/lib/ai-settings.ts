@@ -28,6 +28,7 @@ export const aiSettingsApi = {
   save: (settings: AiConfig, credentials: Record<string, string>) => request('/ai-settings', 'PUT', { ...settings, credentials }),
   check: (provider: string) => request(`/ai-settings/check/${provider}`, 'POST'),
   models: () => request<string[]>('/ai-settings/ollama-models'),
+  customModels: (baseUrl?: string) => request<string[]>(`/ai-settings/custom-models${baseUrl ? `?baseUrl=${encodeURIComponent(baseUrl)}` : ''}`),
   jobs: () => request<ProcessingJob[]>('/jobs'),
   cancel: (id: string) => request(`/jobs/${id}/cancel`, 'POST'),
   resume: (id: string) => request(`/jobs/${id}/resume`, 'POST'),

@@ -92,7 +92,7 @@ jobQueue.register('process-recording', async (data: any, job) => {
   const primary = config.transcriptionEngine;
   const router = new TranscriptionRouter(
     { primary, fallback: config.transcriptionFallback, localOnly: currentConfig.privacyMode === 'local-only' || config.privacyMode === 'local-only', beforeAttempt: provider => assertPrivacy(readAiConfig(sqlite), provider) },
-    { mistralApiKey: settings.mistralApiKey, deepgramApiKey: settings.deepgramApiKey, openaiApiKey: settings.openaiApiKey, assemblyaiApiKey: settings.assemblyaiApiKey },
+    { mistralApiKey: settings.mistralApiKey, deepgramApiKey: settings.deepgramApiKey, openaiApiKey: settings.openaiApiKey, assemblyaiApiKey: settings.assemblyaiApiKey, customApiKey: settings.customApiKey, customBaseUrl: config.customBaseUrl || currentConfig.customBaseUrl },
   );
   const startedAt = new Date().toISOString();
   // Cost gate, spend ledger and long-audio chunking (AI-08, AI-10) live in the runner.
