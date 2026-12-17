@@ -3,6 +3,8 @@ use tauri::Manager;
 mod plaud;
 #[cfg(desktop)]
 mod desktop_exports;
+#[cfg(desktop)]
+mod window_state;
 
 #[cfg(desktop)]
 use std::{fs, net::UdpSocket, path::PathBuf};
@@ -154,7 +156,10 @@ pub fn run() {
     .plugin(tauri_plugin_shell::init())
     .setup(|app| {
       #[cfg(desktop)]
-      start_service(app)?;
+      {
+        start_service(app)?;
+        window_state::restore_main_window(app);
+      }
 
       #[cfg(mobile)]
       app.manage(RuntimeInfo {
@@ -169,7 +174,20 @@ pub fn run() {
 
   // REL-07: update checks verify the release signature against the build-time public key.
   #[cfg(desktop)]
-  let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+  let builder = builder
+    .plugin(tauri_plugin_updater::Builder::new().build())
+    .on_window_event(|window, event| {
+      if matches!(
+        event,
+        tauri::WindowEvent::Resized(_)
+          | tauri::WindowEvent::Moved(_)
+          | tauri::WindowEvent::CloseRequested { .. }
+      ) {
+        if let Some(webview) = window.app_handle().get_webview_window(window.label()) {
+          window_state::save_window(&webview);
+        }
+      }
+    });
 
   #[cfg(desktop)]
   let builder = builder.invoke_handler(tauri::generate_handler![
@@ -185,6 +203,9 @@ pub fn run() {
     .run(|_app_handle, _event| {
       #[cfg(desktop)]
       if matches!(_event, RunEvent::Exit | RunEvent::ExitRequested { .. }) {
+        if let Some(window) = _app_handle.get_webview_window("main") {
+          window_state::save_window(&window);
+        }
         if let Some(state) = _app_handle.try_state::<SidecarState>() {
           if let Ok(mut child) = state.0.lock() {
             if let Some(child) = child.take() {
