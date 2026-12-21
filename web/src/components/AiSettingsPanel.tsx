@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Save, RefreshCw, X, Loader2, Check } from '@/components/icons'
 
-const speech: SpeechProvider[] = ['whisper', 'mistral', 'deepgram', 'openai', 'assemblyai']
+const speech: SpeechProvider[] = ['whisper', 'mistral', 'deepgram', 'openai', 'assemblyai', 'custom']
 const text: TextProvider[] = ['mistral', 'openai', 'anthropic', 'gemini', 'ollama', 'custom']
 const labels: Record<string, string> = { whisper: 'Whisper.cpp', mistral: 'Mistral', deepgram: 'Deepgram', openai: 'OpenAI', assemblyai: 'AssemblyAI', anthropic: 'Anthropic', ollama: 'Ollama', gemini: 'Gemini', custom: 'Custom endpoint' }
 const providerName = (provider: string) => provider === 'custom' ? t('Custom endpoint') : labels[provider]
@@ -122,6 +122,7 @@ export function AiSettingsPanel() {
 
   const local = settings.privacyMode === 'local-only', capability = settings.capabilities[settings.transcriptionEngine]
   const customLocal = customEndpointIsLocal(settings.customBaseUrl)
+  const isLocalSpeech = (provider: SpeechProvider) => provider === 'whisper' || (provider === 'custom' && customLocal)
   const isLocalText = (provider: TextProvider) => provider === 'ollama' || (provider === 'custom' && customLocal)
   const textUsed = tasks.flatMap(task => [settings[`${task}Provider`], ...settings[`${task}Fallback`].map(entry => entry.provider)])
   const used = [...new Set([settings.transcriptionEngine, ...settings.transcriptionFallback, ...textUsed])].filter(provider => !['whisper', 'ollama'].includes(provider))
@@ -288,8 +289,12 @@ export function AiSettingsPanel() {
     </fieldset>
 
     <fieldset disabled={busy} className="grid min-w-0 gap-4 border-t pt-4 sm:grid-cols-2"><legend className="mb-3 text-sm font-semibold">{t('Transcription')}</legend>
-      <label className="grid gap-2 text-sm">{t('Provider')}<select className={selectClass} value={settings.transcriptionEngine} onChange={e => update({ transcriptionEngine: e.target.value as SpeechProvider, transcriptionModel: '', transcriptionDiarize: false, transcriptionVocabulary: [], transcriptionFallback: [], ...(settings.capabilities[e.target.value as SpeechProvider].prompt ? {} : { transcriptionPrompt: '' }) })}>{speech.map(provider => <option key={provider} disabled={local && provider !== 'whisper'} value={provider}>{labels[provider]}</option>)}</select></label>
-      <label className="grid gap-2 text-sm">{t('Model')}<select className={selectClass} value={settings.transcriptionModel} onChange={e => update({ transcriptionModel: e.target.value })}><option value="">{t('{model} (default)', { model: capability.models[0] })}</option>{capability.models.map(model => <option key={model}>{model}</option>)}</select></label>
+      <label className="grid gap-2 text-sm">{t('Provider')}<select className={selectClass} value={settings.transcriptionEngine} onChange={e => update({ transcriptionEngine: e.target.value as SpeechProvider, transcriptionModel: '', transcriptionDiarize: false, transcriptionVocabulary: [], transcriptionFallback: [], ...(settings.capabilities[e.target.value as SpeechProvider].prompt ? {} : { transcriptionPrompt: '' }) })}>{speech.map(provider => <option key={provider} disabled={local && !isLocalSpeech(provider)} value={provider}>{providerName(provider)}</option>)}</select></label>
+      <label className="grid gap-2 text-sm">{t('Model')}{settings.transcriptionEngine === 'custom' ? (
+        customModels.length > 0 ? <select className={selectClass} value={settings.transcriptionModel} onChange={e => update({ transcriptionModel: e.target.value })}><option value="">{t('Select endpoint model')}</option>{settings.transcriptionModel && !customModels.includes(settings.transcriptionModel) && <option value={settings.transcriptionModel}>{settings.transcriptionModel}</option>}{customModels.map(model => <option key={model} value={model}>{model}</option>)}</select>
+          : <Input value={settings.transcriptionModel} placeholder={t('Model name (required)')} onChange={e => update({ transcriptionModel: e.target.value })} />
+      ) : <select className={selectClass} value={settings.transcriptionModel} onChange={e => update({ transcriptionModel: e.target.value })}><option value="">{t('{model} (default)', { model: capability.models[0] })}</option>{capability.models.map(model => <option key={model}>{model}</option>)}</select>}</label>
+      {settings.transcriptionEngine === 'custom' && <div className="sm:col-span-2 space-y-2"><div className="flex items-end gap-2"><label className="grid flex-1 gap-2 text-sm">{t('Custom OpenAI-compatible endpoint')}<Input value={settings.customBaseUrl} placeholder="http://127.0.0.1:8000/v1" onChange={e => update({ customBaseUrl: e.target.value.trim() })} /></label><Button type="button" variant="outline" disabled={!settings.customBaseUrl} onClick={() => void loadCustomModels()}><RefreshCw />{t('Load models')}</Button></div><span className="block text-xs text-muted-foreground">{customLocal ? t('Loopback endpoint: treated as local.') : t('Treated as a cloud provider. HTTPS is required (plain HTTP only on this computer); redirects are refused; JSON mode is not assumed.')}</span></div>}
       <label className="grid gap-2 text-sm">{t('Language')}<select className={selectClass} value={settings.transcriptionLanguage} onChange={e => update({ transcriptionLanguage: e.target.value })}>{languageOptions.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>
       <details className="rounded-md border p-3 text-xs text-muted-foreground space-y-2">
         <summary className="cursor-pointer font-medium text-foreground">{t('Which model should I choose?')}</summary>

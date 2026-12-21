@@ -384,4 +384,5 @@ export const workspace: Record<string, string> = {
   'General-purpose instruction/chat models (for example Qwen, Gemma, Llama, Mistral, Claude, or GPT). Locally, 7B+ models handle long transcripts much more reliably than 1B–4B models.': 'Modèles de chat/instruction généralistes (par exemple Qwen, Gemma, Llama, Mistral, Claude ou GPT). En local, les modèles 7B+ gèrent beaucoup mieux les longues transcriptions que les modèles 1B–4B.',
   'Not suitable:': 'Non adaptés :',
   'Embedding models (embed, bge), rerankers (rerank), and OCR-only models cannot generate summaries or chat replies. Code-specialized models work, but general chat models usually write clearer summaries.': 'Les modèles d’embedding (embed, bge), les rerankers (rerank) et les modèles OCR seuls ne peuvent pas générer de résumés ni de réponses de chat. Les modèles spécialisés en code fonctionnent, mais un modèle de chat généraliste produit généralement des résumés plus clairs.',
+  'Your own local or HTTPS OpenAI-compatible speech endpoint.': 'Votre propre point de terminaison vocal local ou HTTPS compatible OpenAI.',
 }
