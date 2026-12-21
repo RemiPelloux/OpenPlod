@@ -52,6 +52,7 @@ import {
   safeDocumentName,
 } from "@/lib/document-export";
 import { formatDuration } from "@/lib/utils";
+import { fetchWaveformPeaks } from "@/lib/waveform-peaks";
 import { formatDate, t } from "@/i18n";
 
 const contentTabs = ["Transcript", "AI Summary", "Notes", "Chapters", "Export"];
@@ -156,18 +157,11 @@ export function RecordingPreview({
     const abort = new AbortController();
     let player: WaveSurfer | undefined;
     const host = container.current;
-    const fetchPeaks = fetch(apiUrl(`/recordings/${id}/peaks`), {
+    // Optional and time-limited: a slow /peaks must not hold back the audio.
+    const fetchPeaks = fetchWaveformPeaks(apiUrl(`/recordings/${id}/peaks`), {
       headers: authenticatedHeaders(),
       signal: abort.signal,
-    })
-      .then(async (res) => {
-        if (!res.ok) return null;
-        const payload = await res.json();
-        return payload?.data && Array.isArray(payload.data.peaks) && payload.data.peaks.length > 0
-          ? (payload.data as { peaks: number[]; duration: number })
-          : null;
-      })
-      .catch(() => null);
+    });
 
     const blobPromise = api.getAudioBlob(id, abort.signal);
     blobPromise.catch(() => {});
