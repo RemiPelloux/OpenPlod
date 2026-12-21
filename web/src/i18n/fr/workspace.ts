@@ -367,4 +367,11 @@ export const workspace: Record<string, string> = {
   'Title for merged recording': 'Titre de l’enregistrement fusionné',
   'Merge ({count})': 'Fusionner ({count})',
   'Select {title} for merge': 'Sélectionner {title} pour la fusion',
+  'New subfolder in "{name}"': 'Nouveau sous-dossier dans « {name} »',
+  'Expand folder': 'Déplier le dossier',
+  'Collapse folder': 'Replier le dossier',
+  'Expand all folders': 'Tout déplier',
+  'Collapse all folders': 'Tout replier',
+  'Expand section': 'Déplier la section',
+  'Collapse section': 'Replier la section',
 }
