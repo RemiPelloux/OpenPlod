@@ -42,13 +42,35 @@ type MenuProps = {
   onCreate: () => void
 }
 
+function flattenCollections(collections: RecordingCollection[]): Array<{ collection: RecordingCollection; depth: number }> {
+  const byId = new Set(collections.map(c => c.id))
+  const children = new Map<string | null, RecordingCollection[]>()
+  for (const col of collections) {
+    const parent = col.parentId && byId.has(col.parentId) ? col.parentId : null
+    const list = children.get(parent) ?? []
+    list.push(col)
+    children.set(parent, list)
+  }
+  const result: Array<{ collection: RecordingCollection; depth: number }> = []
+  const visit = (parentId: string | null, depth: number) => {
+    for (const col of children.get(parentId) ?? []) {
+      result.push({ collection: col, depth })
+      if (depth < 6) visit(col.id, depth + 1)
+    }
+  }
+  visit(null, 0)
+  return result
+}
+
 /** "Add to collection" submenu for the recording dropdown menu. */
 export function CollectionDropdownSubmenu({ collections, memberOf, onToggle, onCreate }: MenuProps) {
+  const ordered = flattenCollections(collections)
   return <DropdownMenu.Sub>
     <DropdownMenu.SubTrigger className="action-menu-sub"><FolderPlus />{t('Add to collection')}<ChevronRight className="action-menu-chevron" /></DropdownMenu.SubTrigger>
     <DropdownMenu.Portal><DropdownMenu.SubContent className="action-menu" sideOffset={4}>
-      {collections.map(collection => <DropdownMenu.CheckboxItem key={collection.id} checked={memberOf.includes(collection.id)} onSelect={event => event.preventDefault()} onCheckedChange={checked => onToggle(collection, checked === true)}>
-        <span className="action-menu-indicator"><DropdownMenu.ItemIndicator><Check /></DropdownMenu.ItemIndicator></span>{collection.name}
+      {ordered.map(({ collection, depth }) => <DropdownMenu.CheckboxItem key={collection.id} checked={memberOf.includes(collection.id)} onSelect={event => event.preventDefault()} onCheckedChange={checked => onToggle(collection, checked === true)}>
+        <span className="action-menu-indicator"><DropdownMenu.ItemIndicator><Check /></DropdownMenu.ItemIndicator></span>
+        <span style={depth > 0 ? { paddingLeft: `${depth * 12}px` } : undefined}>{depth > 0 ? `└ ${collection.name}` : collection.name}</span>
       </DropdownMenu.CheckboxItem>)}
       {collections.length > 0 && <DropdownMenu.Separator />}
       <DropdownMenu.Item onSelect={onCreate}><FolderPlus />{t('New collection…')}</DropdownMenu.Item>
@@ -58,11 +80,13 @@ export function CollectionDropdownSubmenu({ collections, memberOf, onToggle, onC
 
 /** The same submenu for the recording right-click menu. */
 export function CollectionContextSubmenu({ collections, memberOf, onToggle, onCreate }: MenuProps) {
+  const ordered = flattenCollections(collections)
   return <ContextMenu.Sub>
     <ContextMenu.SubTrigger className="action-menu-sub"><FolderPlus />{t('Add to collection')}<ChevronRight className="action-menu-chevron" /></ContextMenu.SubTrigger>
     <ContextMenu.Portal><ContextMenu.SubContent className="action-menu" sideOffset={4}>
-      {collections.map(collection => <ContextMenu.CheckboxItem key={collection.id} checked={memberOf.includes(collection.id)} onSelect={event => event.preventDefault()} onCheckedChange={checked => onToggle(collection, checked === true)}>
-        <span className="action-menu-indicator"><ContextMenu.ItemIndicator><Check /></ContextMenu.ItemIndicator></span>{collection.name}
+      {ordered.map(({ collection, depth }) => <ContextMenu.CheckboxItem key={collection.id} checked={memberOf.includes(collection.id)} onSelect={event => event.preventDefault()} onCheckedChange={checked => onToggle(collection, checked === true)}>
+        <span className="action-menu-indicator"><DropdownMenu.ItemIndicator><Check /></DropdownMenu.ItemIndicator></span>
+        <span style={depth > 0 ? { paddingLeft: `${depth * 12}px` } : undefined}>{depth > 0 ? `└ ${collection.name}` : collection.name}</span>
       </ContextMenu.CheckboxItem>)}
       {collections.length > 0 && <ContextMenu.Separator />}
       <ContextMenu.Item onSelect={onCreate}><FolderPlus />{t('New collection…')}</ContextMenu.Item>

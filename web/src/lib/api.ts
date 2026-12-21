@@ -1040,6 +1040,20 @@ export const api = {
     await fetchJSON(`/recordings/${id}`, { method: 'DELETE' })
   },
 
+  mergeRecordings: async (
+    recordingIds: string[],
+    title?: string,
+  ): Promise<{ recording: Recording; backupDirectory: string; mergedCount: number; sourceIds: string[] }> => {
+    const res = await fetchJSON<
+      ApiEnvelope<{ recording: RawRecording; backupDirectory: string; mergedCount: number; sourceIds: string[] }>
+    >('/recordings/merge', {
+      method: 'POST',
+      body: JSON.stringify({ recordingIds, ...(title?.trim() ? { title: title.trim() } : {}) }),
+      signal: AbortSignal.timeout(600000),
+    })
+    return { ...res.data, recording: mapRecording(res.data.recording) }
+  },
+
   restoreRecording: async (id: string): Promise<void> => {
     await fetchJSON(`/recordings/${id}/restore`, { method: 'POST' })
   },
