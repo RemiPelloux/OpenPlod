@@ -352,4 +352,8 @@ export const workspace: Record<string, string> = {
   'Open recording': 'Ouvrir l’enregistrement',
   '{count} word': '{count} mot',
   '{count} words': '{count} mots',
+  'Audio export failed.': 'L’export audio a échoué.',
+  'Export original audio for {title}': 'Exporter l’audio original de {title}',
+  'Select a recording to export audio': 'Sélectionnez un enregistrement pour exporter l’audio',
+  'Export audio': 'Exporter l’audio',
 }
