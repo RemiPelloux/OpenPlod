@@ -489,6 +489,7 @@ export function Layout() {
                               draggable={false}
                               data-sidebar-item-group="main"
                               data-sidebar-item-id={id}
+                              aria-label={sidebarCollapsed ? label : undefined}
                               aria-current={active ? "page" : undefined}
                               onPointerDown={(e) => startPointerDrag(e, "item", "main", id)}
                               onClick={onSortableClick}
@@ -517,6 +518,7 @@ export function Layout() {
                               draggable={false}
                               data-sidebar-item-group="library"
                               data-sidebar-item-id={id}
+                              aria-label={sidebarCollapsed ? label : undefined}
                               aria-current={active ? "page" : undefined}
                               onPointerDown={(e) => startPointerDrag(e, "item", "library", id)}
                               onClick={onSortableClick}
@@ -547,6 +549,7 @@ export function Layout() {
                               data-sidebar-item-group="collections"
                               data-sidebar-item-id={collection.id}
                               data-sidebar-collection-id={collection.id}
+                              aria-label={sidebarCollapsed ? collection.name : undefined}
                               aria-current={activeCollection === collection.id ? "page" : undefined}
                               onPointerDown={(e) => startPointerDrag(e, "item", "collections", collection.id)}
                               onClick={onSortableClick}
@@ -576,7 +579,11 @@ export function Layout() {
               </span>
             </div>
             <SidebarTip collapsed={sidebarCollapsed} label={t("Settings")}>
-              <NavLink to="/settings" className="workspace-profile">
+              <NavLink
+                to="/settings"
+                className="workspace-profile"
+                aria-label={sidebarCollapsed ? t("Settings") : undefined}
+              >
                 <span className="profile-avatar">
                   <UserRound />
                 </span>
