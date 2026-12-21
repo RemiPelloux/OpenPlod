@@ -114,14 +114,16 @@
   .notes-list-item:not(.selected):hover, .notes-folders button:not(.selected):hover, .document-inspector nav button:hover { background: var(--secondary); }
 }
 @media (max-width: 1399px) {
-  .notes-columns { grid-template-columns: 160px 230px minmax(0, 1fr); }
+  /* Keep the user's pane widths: fixed tracks here made both resize handles
+     dead from 768px to 1399px. The viewport caps leave room for the editor. */
+  .notes-columns { grid-template-columns: min(var(--notes-folders-width, 160px), 18vw) min(var(--notes-list-width, 230px), 26vw) minmax(0, 1fr); }
   .document-word-count { display: none; }
   .document-format-bar { gap: 6px; }
   .notes-document-body { padding: 24px; }
   .document-inspector { position: absolute; z-index: 5; top: 0; right: 48px; bottom: 0; box-shadow: var(--shadow); }
 }
 @media (max-width: 1100px) {
-  .notes-columns { grid-template-columns: 230px minmax(0, 1fr); position: relative; }
+  .notes-columns { grid-template-columns: min(var(--notes-list-width, 230px), 40vw) minmax(0, 1fr); position: relative; }
   .notes-heading { grid-column: 1 / -1; }
   .notes-list { grid-column: 1; border-left: 0; }
   .notes-editor { grid-column: 2; grid-row: 2; }

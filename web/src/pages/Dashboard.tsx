@@ -364,7 +364,10 @@ export function Dashboard() {
       });
       setRecordings((current) =>
         current.map((item) =>
-          item.id === row.id ? { ...item, ...updated } : item,
+          // Only what a rename changes. The PATCH response carries no
+          // transcript, so spreading it would mark a transcribed row as
+          // untranscribed and drop its text and summary.
+          item.id === row.id ? { ...item, title: updated.title, revision: updated.revision } : item,
         ),
       );
       setTagRefresh((value) => value + 1);

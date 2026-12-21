@@ -19,6 +19,7 @@ import './ai.css'
 import '@/components/knowledge.css'
 import { aiSettingsApi } from '@/lib/ai-settings'
 import { formatDate, t, tn } from '@/i18n'
+import { useAiConsent } from '@/lib/ai-consent'
 
 const stageLabel = (stage: string) => ({ context: t('Reading selected transcripts'), retrieval: t('Searching your recordings'), mistral: t('{provider} is answering', { provider: 'Mistral' }), openai: t('{provider} is answering', { provider: 'OpenAI' }), anthropic: t('{provider} is answering', { provider: 'Anthropic' }), ollama: t('Ollama is answering locally'), citations: t('Checking source citations'), saved: t('Saving answer') } as Record<string, string>)[stage] || stage
 const prompts = () => [
@@ -28,19 +29,6 @@ const prompts = () => [
 ]
 const sourceTime = (start: number | null, end?: number | null) => start === null ? '' : `${formatDuration(start)}${end !== null && end !== undefined && end > start ? `–${formatDuration(end)}` : ''}`
 
-const AI_CONSENT_KEY = 'openplod.ai.consent'
-function loadAiConsent(): boolean {
-  try {
-    const saved = localStorage.getItem(AI_CONSENT_KEY)
-    return saved === null ? true : saved === '1'
-  } catch {
-    return true
-  }
-}
-function saveAiConsent(value: boolean) {
-  try { localStorage.setItem(AI_CONSENT_KEY, value ? '1' : '0') } catch { /* ignore */ }
-}
-
 export function AiPage() {
   const [params] = useSearchParams()
   const [recordings, setRecordings] = useState<TranscriptDocument[]>([])
@@ -49,8 +37,7 @@ export function AiPage() {
   const [conversations, setConversations] = useState<AiConversation[]>([])
   const [answers, setAnswers] = useState<AiAnswer[]>([])
   const [question, setQuestion] = useState(() => (params.get('question') || '').slice(0, 4000))
-  const [consent, setConsentState] = useState<boolean>(loadAiConsent)
-  const setConsent = (value: boolean) => { setConsentState(value); saveAiConsent(value) }
+  const [consent, setConsent] = useAiConsent()
   const contextPane = useResizableWidth('ai-context', 270, 200, 560)
   const [provider, setProvider] = useState('')
   const [analysisProvider, setAnalysisProvider] = useState('')
@@ -234,8 +221,7 @@ function TopicsPanel({ provider }: { provider: string }) {
   const [days, setDays] = useState(30)
   const [topics, setTopics] = useState<TopicCandidate[] | null>(null)
   const [count, setCount] = useState(0)
-  const [consent, setConsentState] = useState<boolean>(loadAiConsent)
-  const setConsent = (value: boolean) => { setConsentState(value); saveAiConsent(value) }
+  const [consent, setConsent] = useAiConsent()
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [summary, setSummary] = useState<TopicSummary | null>(null)
