@@ -41,6 +41,7 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Button } from "./ui/button";
 import { RecordingBookmarks } from "./RecordingBookmarks";
 import { NoteDialog, SaveTranscriptDialog } from "./NoteDialogs";
+import { AiCitations } from "./AiCitations";
 import { api, type CustomAction, type Recording } from "@/lib/api";
 import { aiSettingsApi } from "@/lib/ai-settings";
 import { buildInlineAiRequest, composerAfterSend } from "@/lib/preview-ai";
@@ -708,6 +709,7 @@ export function RecordingPreview({
                 <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ img: () => null }}>
                   {answer.answer}
                 </ReactMarkdown>
+                <AiCitations answer={answer} />
               </article>
             ))}
             {aiStage && (

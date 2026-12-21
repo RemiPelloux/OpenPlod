@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { ResizeHandle } from '@/components/ResizeHandle'
+import { AiCitations } from '@/components/AiCitations'
 import { useResizableWidth } from '@/hooks/useResizableWidth'
 import { api, type TranscriptDocument } from '@/lib/api'
 import { aiRequest, askRecordings, conversationExport, type AiAnswer, type AiConversation, type AiConversationContext } from '@/lib/recording-ai'
@@ -18,6 +19,7 @@ import { formatDuration } from '@/lib/utils'
 import './ai.css'
 import '@/components/knowledge.css'
 import { aiSettingsApi } from '@/lib/ai-settings'
+import { sourceTime } from '@/lib/ai-sources'
 import { formatDate, t, tn } from '@/i18n'
 import { useAiConsent } from '@/lib/ai-consent'
 
@@ -27,7 +29,6 @@ const prompts = () => [
   { label: t('Action items'), prompt: t('Extract action items and owners from the selected recordings.'), icon: ListChecks },
   { label: t('Decisions'), prompt: t('What decisions were made in these recordings?'), icon: Check },
 ]
-const sourceTime = (start: number | null, end?: number | null) => start === null ? '' : `${formatDuration(start)}${end !== null && end !== undefined && end > start ? `–${formatDuration(end)}` : ''}`
 
 export function AiPage() {
   const [params] = useSearchParams()
@@ -194,7 +195,7 @@ export function AiPage() {
             <h2>{answer.question}</h2>
             <div className="markdown-document"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ img: () => null, a: ({ children }) => <span>{children}</span> }}>{answer.answer}</ReactMarkdown></div>
             {answer.retrieval && answer.retrieval.usedRecordingIds.length > 0 && <div className="knowledge-used" aria-label={t('Recordings used')}><span>{answer.retrieval.mode === 'retrieved' ? t('Found in:') : t('Used:')}</span>{answer.retrieval.usedRecordingIds.map(id => { const first = answer.citations.map(c => answer.sources.find(s => s.id === c.sourceId)).find(s => s?.recordingId === id); return <Link key={id} to={recordingLink(id, first?.start, first?.versionId)}><FileAudio />{recordingTitle(id, answer)}</Link> })}{answer.retrieval.sentRecordingIds.length > answer.retrieval.usedRecordingIds.length && <small>{tn(answer.retrieval.sentRecordingIds.length - answer.retrieval.usedRecordingIds.length, '{count} more searched but not cited', '{count} more searched but not cited')}</small>}</div>}
-            {answer.citations.length > 0 && <details className="ai-citations"><summary>{tn(answer.citations.length, '{count} source reference', '{count} source references')}</summary>{answer.citations.map((citation, i) => { const source = answer.sources.find(s => s.id === citation.sourceId)!; return <div key={`${source.id}-${i}`}><Link to={recordingLink(source.recordingId, source.start, source.versionId)}><FileAudio />[{source.id}] {source.title}{source.start === null ? '' : ` / ${sourceTime(source.start, source.end)}`}</Link><blockquote>{citation.quote}</blockquote><small>{source.origin === 'edited' ? t('edited transcript') : source.origin === 'generated' ? t('generated transcript') : t('{origin} transcript', { origin: source.origin })}{source.via === 'retrieved' ? ` / ${t('found by {method}', { method: (source.matchedBy ?? []).join(' + ') || t('search') })}` : source.via === 'pinned' ? ` / ${t('pinned')}` : ''}{source.versionId ? ` / ${t('version {id}', { id: source.versionId.slice(0, 8) })}` : ''}</small></div> })}</details>}
+            <AiCitations answer={answer} />
             {answer.followUps && answer.followUps.length > 0 && index === answers.length - 1 && !stage && <div className="knowledge-chips" aria-label={t('Suggested follow-up questions')}>{answer.followUps.map(text => <button key={text} type="button" onClick={() => applyFollowUp(text)}>{text}</button>)}</div>}
             <footer><span>{answer.model}</span><details><summary>{t('Activity')}</summary>{answer.trace.map(step => <p key={step.stage}>{stageLabel(step.stage)}</p>)}</details><div className="ai-answer-tools"><IconButton label={copied === answer.id ? t('Answer copied') : t('Copy answer')} onClick={() => void copyAnswer(answer)}>{copied === answer.id ? <Check /> : <Copy />}</IconButton><IconButton label={t('Export answer as Markdown')} onClick={() => void exportAnswer(answer)}><Download /></IconButton></div></footer>
           </article>)}

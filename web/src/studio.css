@@ -1891,6 +1891,8 @@ body.is-dragging-recording {
 .preview-ai-copy { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 5px; color: var(--muted-foreground); }
 .preview-ai-copy:hover { background: var(--accent); color: var(--foreground); }
 .preview-ai-copy svg { width: 14px; height: 14px; }
+/* The answer's last paragraph already leaves a gap above the references. */
+.preview-ai-answer .ai-citations { margin-top: 0; line-height: 1.5; }
 .preview-ai-status { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 8px; background: var(--secondary); color: var(--muted-foreground); font-size: 12px; }
 .preview-ai-status svg { width: 14px; height: 14px; }
 .preview-prompts-manager { display: flex; flex-direction: column; gap: 12px; }
