@@ -8,6 +8,8 @@ export interface WaveformPeaks {
 
 const DEFAULT_BAR_COUNT = 240;
 const SAMPLE_RATE = 800; // 800 Hz mono s16le = 1.6 KB/s, fast even for 5-hour files
+// Bars are cut from these at the end, so a bar edge is off by a quarter of a bar at most.
+const FINE_BUCKETS_PER_BAR = 8;
 const inFlight = new Map<string, Promise<WaveformPeaks | null>>();
 
 function resolveFfmpeg(): string | null {
@@ -30,37 +32,95 @@ function ensurePeaksTable(database: Database) {
 }
 
 /**
+ * Collects peak maxima from signed 16-bit PCM whose length is only known when
+ * the stream ends. Bars have to follow the decoded audio: the stored
+ * `duration_seconds` is the end of the last speech segment and can be much
+ * shorter than the file, which would shift every bar and pile the rest of the
+ * audio into the last one. Samples go into fine buckets of equal size; when
+ * these run out, neighbours are merged and the bucket size doubles, so memory
+ * stays constant for recordings of any length.
+ */
+export function createPeakAccumulator(barCount = DEFAULT_BAR_COUNT) {
+  const capacity = Math.max(1, barCount) * FINE_BUCKETS_PER_BAR;
+  const fine = new Float32Array(capacity);
+  let samplesPerBucket = 1;
+  let bucket = 0;
+  let samplesInBucket = 0;
+  let totalSamples = 0;
+  let carryByte: number | null = null;
+
+  const add = (sample: number) => {
+    if (samplesInBucket === samplesPerBucket) {
+      bucket++;
+      samplesInBucket = 0;
+      if (bucket === capacity) {
+        for (let i = 0; i < capacity / 2; i++) fine[i] = Math.max(fine[2 * i], fine[2 * i + 1]);
+        fine.fill(0, capacity / 2);
+        samplesPerBucket *= 2;
+        bucket = capacity / 2;
+      }
+    }
+    const abs = Math.abs(sample);
+    if (abs > fine[bucket]) fine[bucket] = abs;
+    samplesInBucket++;
+    totalSamples++;
+  };
+
+  return {
+    /** Adds a chunk of little-endian PCM; a sample may be split across two chunks. */
+    push(chunk: Uint8Array) {
+      if (chunk.byteLength === 0) return;
+      let offset = 0;
+      if (carryByte !== null) {
+        add(((chunk[0] << 8) | carryByte) << 16 >> 16);
+        carryByte = null;
+        offset = 1;
+      }
+      const usableEnd = chunk.byteLength - ((chunk.byteLength - offset) % 2);
+      for (let i = offset; i < usableEnd; i += 2) {
+        add(((chunk[i + 1] << 8) | chunk[i]) << 16 >> 16);
+      }
+      if (usableEnd < chunk.byteLength) {
+        carryByte = chunk[chunk.byteLength - 1];
+      }
+    },
+    /** Normalized peaks in `[0, 1]`, one bar per equal share of the samples seen. */
+    finish(): { peaks: number[]; totalSamples: number } {
+      if (totalSamples === 0 || barCount <= 0) return { peaks: [], totalSamples };
+
+      const count = Math.min(barCount, totalSamples);
+      const raw = new Float32Array(count);
+      let maxPeak = 0;
+      for (let i = 0; i < count; i++) {
+        const start = Math.floor((i * totalSamples) / count);
+        const end = Math.max(start + 1, Math.floor(((i + 1) * totalSamples) / count));
+        const lastBucket = Math.floor((end - 1) / samplesPerBucket);
+        let barMax = 0;
+        for (let b = Math.floor(start / samplesPerBucket); b <= lastBucket; b++) {
+          if (fine[b] > barMax) barMax = fine[b];
+        }
+        raw[i] = barMax;
+        if (barMax > maxPeak) maxPeak = barMax;
+      }
+
+      const scale = maxPeak > 0 ? maxPeak : 1;
+      return { peaks: Array.from(raw, (value) => Math.round((value / scale) * 1000) / 1000), totalSamples };
+    },
+  };
+}
+
+/**
  * Downsamples an array of signed 16-bit PCM samples into `barCount` normalized
  * peak values in `[0, 1]`.
  */
 export function computePeaksFromPcm16(pcm: Uint8Array, barCount = DEFAULT_BAR_COUNT): number[] {
-  const totalSamples = Math.floor(pcm.byteLength / 2);
-  if (totalSamples === 0 || barCount <= 0) return [];
-
-  const view = new DataView(pcm.buffer, pcm.byteOffset, totalSamples * 2);
-  const count = Math.min(barCount, totalSamples);
-  const raw = new Float32Array(count);
-  let maxPeak = 0;
-
-  for (let i = 0; i < count; i++) {
-    const start = Math.floor((i * totalSamples) / count);
-    const end = Math.max(start + 1, Math.floor(((i + 1) * totalSamples) / count));
-    let bucketMax = 0;
-    for (let s = start; s < end; s++) {
-      const sample = Math.abs(view.getInt16(s * 2, true));
-      if (sample > bucketMax) bucketMax = sample;
-    }
-    raw[i] = bucketMax;
-    if (bucketMax > maxPeak) maxPeak = bucketMax;
-  }
-
-  const scale = maxPeak > 0 ? maxPeak : 1;
-  return Array.from(raw, (value) => Math.round((value / scale) * 1000) / 1000);
+  const accumulator = createPeakAccumulator(barCount);
+  accumulator.push(pcm);
+  return accumulator.finish().peaks;
 }
 
 async function extractPeaksWithFfmpeg(
   filePath: string,
-  knownDuration: number | null,
   barCount = DEFAULT_BAR_COUNT,
 ): Promise<WaveformPeaks | null> {
   const ffmpeg = resolveFfmpeg();
@@ -71,67 +131,24 @@ async function extractPeaksWithFfmpeg(
     { stdout: 'pipe', stderr: 'ignore' },
   );
 
-  // Stream into fixed buckets when duration is known to keep memory tiny even for multi-hour recordings.
-  if (knownDuration && knownDuration > 0) {
-    const expectedSamples = Math.max(barCount, Math.ceil(knownDuration * SAMPLE_RATE));
-    const bucketMax = new Float32Array(barCount);
-    let sampleIndex = 0;
-    let carryByte: number | null = null;
-    const reader = proc.stdout.getReader();
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (!value || value.byteLength === 0) continue;
-
-        let offset = 0;
-        if (carryByte !== null) {
-          const sample = ((value[0] << 8) | carryByte) << 16 >> 16;
-          const abs = Math.abs(sample);
-          const bucket = Math.min(barCount - 1, Math.floor((sampleIndex * barCount) / expectedSamples));
-          if (abs > bucketMax[bucket]) bucketMax[bucket] = abs;
-          sampleIndex++;
-          carryByte = null;
-          offset = 1;
-        }
-
-        const usableEnd = value.byteLength - ((value.byteLength - offset) % 2);
-        for (let i = offset; i < usableEnd; i += 2) {
-          const sample = ((value[i + 1] << 8) | value[i]) << 16 >> 16;
-          const abs = Math.abs(sample);
-          const bucket = Math.min(barCount - 1, Math.floor((sampleIndex * barCount) / expectedSamples));
-          if (abs > bucketMax[bucket]) bucketMax[bucket] = abs;
-          sampleIndex++;
-        }
-
-        if (usableEnd < value.byteLength) {
-          carryByte = value[value.byteLength - 1];
-        }
-      }
-    } finally {
-      reader.releaseLock();
+  // Stream into the accumulator to keep memory tiny even for multi-hour recordings.
+  const accumulator = createPeakAccumulator(barCount);
+  const reader = proc.stdout.getReader();
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) accumulator.push(value);
     }
-
-    const exitCode = await proc.exited;
-    if (exitCode !== 0 || sampleIndex === 0) return null;
-
-    let maxPeak = 0;
-    for (let i = 0; i < barCount; i++) {
-      if (bucketMax[i] > maxPeak) maxPeak = bucketMax[i];
-    }
-    const scale = maxPeak > 0 ? maxPeak : 1;
-    const peaks = Array.from(bucketMax, (v) => Math.round((v / scale) * 1000) / 1000);
-    const actualDuration = Math.round((sampleIndex / SAMPLE_RATE) * 10) / 10;
-    return { peaks, duration: actualDuration > 0 ? actualDuration : knownDuration };
+  } finally {
+    reader.releaseLock();
   }
 
-  const rawBuffer = new Uint8Array(await new Response(proc.stdout).arrayBuffer());
   const exitCode = await proc.exited;
-  if (exitCode !== 0 || rawBuffer.byteLength < 2) return null;
+  const { peaks, totalSamples } = accumulator.finish();
+  if (exitCode !== 0 || totalSamples === 0) return null;
 
-  const peaks = computePeaksFromPcm16(rawBuffer, barCount);
-  const duration = Math.round((Math.floor(rawBuffer.byteLength / 2) / SAMPLE_RATE) * 10) / 10;
-  return { peaks, duration };
+  return { peaks, duration: Math.round((totalSamples / SAMPLE_RATE) * 10) / 10 };
 }
 
 /**
@@ -145,8 +162,8 @@ export async function getOrComputeWaveformPeaks(
   ensurePeaksTable(database);
 
   const recording = database
-    .query("SELECT file_path AS filePath, duration_seconds AS duration FROM recordings WHERE id = ? AND retention_state = 'active'")
-    .get(recordingId) as { filePath: string; duration: number | null } | null;
+    .query("SELECT file_path AS filePath FROM recordings WHERE id = ? AND retention_state = 'active'")
+    .get(recordingId) as { filePath: string } | null;
   if (!recording?.filePath || !existsSync(recording.filePath)) return null;
 
   let mtimeMs = 0;
@@ -175,7 +192,7 @@ export async function getOrComputeWaveformPeaks(
   if (existing) return existing;
 
   const task = (async () => {
-    const computed = await extractPeaksWithFfmpeg(recording.filePath, recording.duration);
+    const computed = await extractPeaksWithFfmpeg(recording.filePath);
     if (!computed || computed.peaks.length === 0) return null;
     database
       .query(
