@@ -43,6 +43,7 @@ import { RecordingBookmarks } from "./RecordingBookmarks";
 import { NoteDialog, SaveTranscriptDialog } from "./NoteDialogs";
 import { api, type CustomAction, type Recording } from "@/lib/api";
 import { aiSettingsApi } from "@/lib/ai-settings";
+import { buildInlineAiRequest, composerAfterSend } from "@/lib/preview-ai";
 import { askRecordings, type AiAnswer } from "@/lib/recording-ai";
 import { apiUrl, authenticatedHeaders, getRuntime } from "@/lib/runtime";
 import {
@@ -92,6 +93,10 @@ export function RecordingPreview({
   const [aiStage, setAiStage] = useState("");
   const [aiError, setAiError] = useState("");
   const [aiConversationId] = useState(() => crypto.randomUUID());
+  // Consent is asked in this panel and never assumed: transcript text only
+  // leaves the device after the user ticks the box, as on the AI page.
+  const [aiConsent, setAiConsent] = useState(false);
+  const [aiProvider, setAiProvider] = useState("");
   const aiAbort = useRef<AbortController | null>(null);
   const [customPrompts, setCustomPrompts] = useState<CustomAction[]>([]);
   const [promptsOpen, setPromptsOpen] = useState(false);
@@ -240,31 +245,45 @@ export function RecordingPreview({
   const seek = (seconds: number) =>
     wave.current?.setTime(Math.max(0, Math.min(duration, seconds)));
   useEffect(() => () => aiAbort.current?.abort(), []);
+  // The provider is shown in the consent label, so the user sees where the
+  // transcript goes before allowing it. Unknown stays "" and is not sent.
+  useEffect(() => {
+    let alive = true;
+    aiSettingsApi
+      .get()
+      .then((settings) => {
+        if (alive) setAiProvider(settings.chatProvider);
+      })
+      .catch(() => {
+        /* label falls back to "the configured provider" */
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
   const ask = async (prompt: string) => {
     const trimmed = prompt.trim();
     if (!trimmed || aiAbort.current) return;
     setTab("AI Summary");
+    const request = buildInlineAiRequest({
+      id: crypto.randomUUID(),
+      conversationId: aiConversationId,
+      recordingId: id,
+      question: trimmed,
+      consent: aiConsent,
+      provider: aiProvider,
+    });
+    if (!request) {
+      setAiError(t("Allow sending passages first"));
+      return;
+    }
     setAiError("");
     setAiStage("context");
     const controller = new AbortController();
     aiAbort.current = controller;
     try {
-      let expectedProvider = "";
-      try {
-        const settings = await aiSettingsApi.get();
-        expectedProvider = settings.chatProvider;
-      } catch {
-        /* server resolves default provider if settings fetch fails */
-      }
       const answer = await askRecordings(
-        {
-          id: crypto.randomUUID(),
-          conversationId: aiConversationId,
-          question: trimmed,
-          recordingIds: [id],
-          consent: true,
-          expectedProvider,
-        },
+        request,
         (stage) => {
           if (!controller.signal.aborted) setAiStage(stage);
         },
@@ -272,7 +291,7 @@ export function RecordingPreview({
       );
       if (!controller.signal.aborted) {
         setAiAnswers((rows) => [...rows, answer]);
-        setQuestion("");
+        setQuestion((draft) => composerAfterSend(draft, trimmed));
       }
     } catch (e) {
       if (!controller.signal.aborted) {
@@ -641,6 +660,24 @@ export function RecordingPreview({
           ))}
         {tab === "AI Summary" && (
           <div className="markdown-document preview-ai-panel">
+            <label className="preview-ai-consent">
+              <input
+                type="checkbox"
+                checked={aiConsent}
+                disabled={!!aiStage}
+                onChange={(e) => {
+                  setAiConsent(e.target.checked);
+                  if (e.target.checked) setAiError("");
+                }}
+              />
+              <span>
+                {aiProvider === "ollama"
+                  ? t("Allow local Ollama to process selected transcripts.")
+                  : t("Allow selected transcript text to be sent to {provider}.", {
+                      provider: aiProvider || t("the configured provider"),
+                    })}
+              </span>
+            </label>
             {aiError && (
               <p className="device-error" role="alert">
                 {aiError}
@@ -665,7 +702,9 @@ export function RecordingPreview({
                     <Copy />
                   </button>
                 </div>
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                {/* No images: a model-written image URL would be fetched by
+                    the browser build and can carry text to another host. */}
+                <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ img: () => null }}>
                   {answer.answer}
                 </ReactMarkdown>
               </article>

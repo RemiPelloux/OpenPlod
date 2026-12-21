@@ -927,6 +927,18 @@
 .preview-ai form svg {
   width: 17px;
 }
+.preview-ai-consent {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.preview-ai-consent input {
+  margin-top: 2px;
+  flex: none;
+}
 .preview-ai-actions {
   display: flex;
   gap: 7px;
