@@ -17,6 +17,7 @@ import {
   Bluetooth,
   Download,
   FileAudio,
+  ListTree,
   LayoutGrid,
   List,
   Loader2,
@@ -87,6 +88,66 @@ export function Dashboard() {
   const revision = useRef(0);
   const [tagRecording, setTagRecording] = useState<Recording | null>(null);
   const [tagRefresh, setTagRefresh] = useState(0);
+  const [mergeMode, setMergeMode] = useState(false);
+  const [mergeIds, setMergeIds] = useState<string[]>([]);
+  const [mergeTitle, setMergeTitle] = useState("");
+  const [merging, setMerging] = useState(false);
+  const [mergeNotice, setMergeNotice] = useState("");
+  const selectedForMerge = useMemo(
+    () =>
+      recordings
+        .filter((row) => mergeIds.includes(row.id))
+        .sort((a, b) => Date.parse(a.recordedAt) - Date.parse(b.recordedAt)),
+    [recordings, mergeIds],
+  );
+  const toggleMergeId = (row: Recording) => {
+    setMergeIds((current) => {
+      const next = current.includes(row.id)
+        ? current.filter((id) => id !== row.id)
+        : [...current, row.id];
+      if (next.length >= 2 && !mergeTitle.trim()) {
+        const oldest = recordings
+          .filter((item) => next.includes(item.id))
+          .sort((a, b) => Date.parse(a.recordedAt) - Date.parse(b.recordedAt))[0];
+        if (oldest) {
+          const base = oldest.title.replace(/[\s_-]*(teil|part|pt\.?)\s*\d+$/i, "").trim();
+          setMergeTitle(base || oldest.title);
+        }
+      }
+      return next;
+    });
+  };
+  const exitMergeMode = () => {
+    setMergeMode(false);
+    setMergeIds([]);
+    setMergeTitle("");
+  };
+  const runMerge = async () => {
+    if (merging || mergeIds.length < 2) return;
+    setMerging(true);
+    setError("");
+    setMergeNotice("");
+    try {
+      const result = await api.mergeRecordings(mergeIds, mergeTitle);
+      setRecordings((current) => [
+        result.recording,
+        ...current.filter((item) => !result.sourceIds.includes(item.id)),
+      ]);
+      setSelected(result.recording.id);
+      exitMergeMode();
+      setMergeNotice(
+        t("Merged {count} recordings. Originals archived in {folder}.", {
+          count: result.mergedCount,
+          folder: result.backupDirectory,
+        }),
+      );
+      window.dispatchEvent(new Event("plaud:sync-complete"));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t("Could not merge recordings."));
+    } finally {
+      setMerging(false);
+    }
+  };
   const tagEditorOpen = useRef(false);
   const tagReturnFocus = useRef<HTMLElement | null>(null);
   const editTags = (row: Recording) => {
@@ -345,6 +406,7 @@ export function Dashboard() {
                 </button>
               ))}
               {retention === "active" && (
+                <>
                 <button
                   type="button"
                   className="studio-control"
@@ -360,6 +422,17 @@ export function Dashboard() {
                   {exportingId ? <Loader2 className="animate-spin" /> : <Download />}
                   <span>{t("Export")}</span>
                 </button>
+                <button
+                  type="button"
+                  className={`studio-control ${mergeMode ? "active" : ""}`}
+                  aria-pressed={mergeMode}
+                  onClick={() => (mergeMode ? exitMergeMode() : setMergeMode(true))}
+                  title={t("Select multiple recordings to merge chronologically")}
+                >
+                  <ListTree />
+                  <span>{t("Merge")}</span>
+                </button>
+                </>
               )}
             </div>
             <div className="studio-sort-tools">
@@ -398,6 +471,63 @@ export function Dashboard() {
               </div>
             </div>
           </div>
+          {mergeNotice && (
+            <div className="studio-merge-banner" role="status">
+              <Check />
+              <span>{mergeNotice}</span>
+              <button type="button" aria-label={t("Dismiss")} onClick={() => setMergeNotice("")}>
+                <X />
+              </button>
+            </div>
+          )}
+          {mergeMode && retention === "active" && (
+            <form
+              className="studio-merge-bar"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void runMerge();
+              }}
+            >
+              <div className="studio-merge-bar-head">
+                <strong>
+                  {tn(
+                    selectedForMerge.length,
+                    "{count} recording selected for merge",
+                    "{count} recordings selected for merge",
+                  )}
+                </strong>
+                <small>{t("Combined in chronological order. Originals are moved out of the list and archived in merge-backups.")}</small>
+              </div>
+              {selectedForMerge.length > 0 && (
+                <ol className="studio-merge-preview">
+                  {selectedForMerge.map((row, idx) => (
+                    <li key={row.id}>
+                      <span>{idx + 1}. {row.title}</span>
+                      <small>{formatDate(row.recordedAt, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} · {formatDuration(row.duration)}</small>
+                    </li>
+                  ))}
+                </ol>
+              )}
+              <div className="studio-merge-controls">
+                <input
+                  type="text"
+                  maxLength={180}
+                  value={mergeTitle}
+                  disabled={merging}
+                  onChange={(e) => setMergeTitle(e.target.value)}
+                  placeholder={t("Title for merged recording")}
+                  aria-label={t("Title for merged recording")}
+                />
+                <Button type="submit" size="sm" disabled={merging || selectedForMerge.length < 2}>
+                  {merging ? <Loader2 className="animate-spin" /> : <ListTree />}
+                  {t("Merge ({count})", { count: selectedForMerge.length })}
+                </Button>
+                <Button type="button" size="sm" variant="ghost" disabled={merging} onClick={exitMergeMode}>
+                  {t("Cancel")}
+                </Button>
+              </div>
+            </form>
+          )}
           {error && (
             <div className="studio-error" role="alert">
               <AlertCircle />
@@ -451,10 +581,20 @@ export function Dashboard() {
                   <button
                     id={`recording-open-${row.id}`}
                     className="studio-row-main"
-                    onClick={() => choose(row.id)}
+                    onClick={() => (mergeMode ? toggleMergeId(row) : choose(row.id))}
                     aria-label={t("Open {title}", { title: row.title })}
-                    aria-pressed={activeId === row.id}
+                    aria-pressed={mergeMode ? mergeIds.includes(row.id) : activeId === row.id}
                   >
+                    {mergeMode && retention === "active" && (
+                      <input
+                        type="checkbox"
+                        className="studio-merge-check"
+                        checked={mergeIds.includes(row.id)}
+                        onChange={() => toggleMergeId(row)}
+                        onClick={(e) => e.stopPropagation()}
+                        aria-label={t("Select {title} for merge", { title: row.title })}
+                      />
+                    )}
                     <span className="studio-source-icon">
                       {row.sourceProvider === "plaud" ? (
                         <FileAudio />
@@ -567,6 +707,7 @@ export function Dashboard() {
                 </ContextMenu.Root>
               ))}
               {retention === "active" && (
+                <>
                 <button
                   type="button"
                   className="studio-control"
@@ -582,6 +723,17 @@ export function Dashboard() {
                   {exportingId ? <Loader2 className="animate-spin" /> : <Download />}
                   <span>{t("Export")}</span>
                 </button>
+                <button
+                  type="button"
+                  className={`studio-control ${mergeMode ? "active" : ""}`}
+                  aria-pressed={mergeMode}
+                  onClick={() => (mergeMode ? exitMergeMode() : setMergeMode(true))}
+                  title={t("Select multiple recordings to merge chronologically")}
+                >
+                  <ListTree />
+                  <span>{t("Merge")}</span>
+                </button>
+                </>
               )}
             </div>
           )}
