@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { BookmarkPlus, Play, Trash2 } from "@/components/icons"
+import { BookmarkPlus, Pencil, Play, Trash2 } from "@/components/icons"
 import { Button } from './ui/button'
 import { apiUrl, authenticatedHeaders } from '@/lib/runtime'
 import { formatDuration } from '@/lib/utils'
@@ -11,6 +11,7 @@ export function RecordingBookmarks({ recordingId, currentTime, seek }: { recordi
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editDraft, setEditDraft] = useState('')
   const editCancelled = useRef(false)
+  const renameTrigger = useRef<HTMLButtonElement | null>(null)
 
   useEffect(() => {
     const abort = new AbortController()
@@ -43,8 +44,18 @@ export function RecordingBookmarks({ recordingId, currentTime, seek }: { recordi
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
 
-  const startEdit = (row: RecordingBookmark) => {
+  // A rename started from the rename button ends with the focus back on that
+  // button; the input it sat in is gone by then. Leaving the input by blur
+  // clears the trigger, so focus stays where the user moved it.
+  useEffect(() => {
+    if (editingId !== null) return
+    renameTrigger.current?.focus()
+    renameTrigger.current = null
+  }, [editingId])
+
+  const startEdit = (row: RecordingBookmark, trigger: HTMLButtonElement | null = null) => {
     editCancelled.current = false
+    renameTrigger.current = trigger
     setEditingId(row.id)
     setEditDraft(row.label)
   }
@@ -97,7 +108,7 @@ export function RecordingBookmarks({ recordingId, currentTime, seek }: { recordi
                 if (e.key === 'Enter') { e.preventDefault(); void commitEdit(row) }
                 else if (e.key === 'Escape') { e.preventDefault(); cancelEdit() }
               }}
-              onBlur={() => void commitEdit(row)}
+              onBlur={() => { renameTrigger.current = null; void commitEdit(row) }}
             />
           ) : (
             <button
@@ -112,6 +123,7 @@ export function RecordingBookmarks({ recordingId, currentTime, seek }: { recordi
           )}
           <span className="bookmark-meta">{formatDuration(row.seconds)}{isPlaud ? ' · Plaud' : ''}</span>
         </div>
+        <Button size="icon" variant="ghost" title={t('Rename bookmark')} aria-label={t('Rename bookmark')} disabled={isEditing} onClick={e => startEdit(row, e.currentTarget)}><Pencil className="size-3" /></Button>
         <Button size="icon" variant="ghost" title={t('Delete bookmark')} aria-label={t('Delete bookmark {label}', { label: row.label })} disabled={busy} onClick={() => void update(row.id)}><Trash2 className="size-3" /></Button>
       </div>
     })}
