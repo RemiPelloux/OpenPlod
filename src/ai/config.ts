@@ -2,7 +2,7 @@ import type { Database } from 'bun:sqlite';
 import { z } from 'zod';
 import { revealSettings } from '../vault/secrets';
 
-export const speechProviders = ['whisper', 'mistral', 'deepgram', 'openai', 'assemblyai'] as const;
+export const speechProviders = ['whisper', 'mistral', 'deepgram', 'openai', 'assemblyai', 'custom'] as const;
 export const textProviders = ['mistral', 'openai', 'anthropic', 'ollama', 'gemini', 'custom'] as const;
 export type SpeechProvider = typeof speechProviders[number];
 export type TextProvider = typeof textProviders[number];

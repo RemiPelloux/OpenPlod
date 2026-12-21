@@ -9,7 +9,7 @@ import {
 
 let database: Database;
 const recordingId = crypto.randomUUID();
-const available: Record<SpeechProvider, boolean> = { whisper: false, mistral: true, deepgram: true, openai: false, assemblyai: false };
+const available: Record<SpeechProvider, boolean> = { whisper: false, mistral: true, deepgram: true, openai: false, assemblyai: false, custom: false };
 const tick = () => new Promise(resolve => setTimeout(resolve, 5));
 
 beforeEach(() => {

@@ -54,8 +54,8 @@ test('missing consent, keys, oversized or deleted context never reach provider',
   let calls = 0; const fetcher = async () => { calls++; return reply(); };
   await expect(create(fetcher).ask({ ...input(), consent: false }, async () => {})).rejects.toThrow();
   await expect(create(fetcher, '').ask(input(), async () => {})).rejects.toThrow('API key');
-  db.query('UPDATE transcripts SET full_text=?,segments=NULL').run('x'.repeat(120001));
-  await expect(create(fetcher).ask(input(), async () => {})).rejects.toThrow('120 KB');
+  db.query('UPDATE transcripts SET full_text=?,segments=NULL').run('x'.repeat(2_100_000));
+  await expect(create(fetcher).ask(input(), async () => {})).rejects.toThrow('2 MB');
   db.exec("UPDATE recordings SET retention_state='trash'");
   await expect(create(fetcher).ask(input(), async () => {})).rejects.toThrow('Active recording'); expect(calls).toBe(0);
 });
@@ -100,4 +100,36 @@ test('conversations can be renamed, archived, restored by a follow-up, and expor
   const patched = await api.request(`/conversations/${request.conversationId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ archived: true }) });
   expect(((await patched.json()) as { data: { archived: boolean } }).data.archived).toBe(true);
   expect(((await (await api.request('/conversations?archived=true')).json()) as { data: unknown[] }).data).toHaveLength(1);
+});
+
+
+test('long transcripts over 120 KB automatically use chunked map-reduce with verified citations', async () => {
+  const paragraphs = Array.from({ length: 120 }, (_, i) => `Section ${i + 1}: ` + 'Important workshop discussion about bonsai bowls and inventory. '.repeat(25));
+  db.query('UPDATE transcripts SET full_text=?,segments=NULL').run(paragraphs.join('\n\n'));
+  const stages: string[] = [];
+  let calls = 0;
+  const fetcher = async (_url: unknown, init?: RequestInit) => {
+    calls++;
+    const body = JSON.parse(String(init?.body || '{}')) as { messages: Array<{ role: string; content: string }> };
+    const userPayload = JSON.parse(body.messages[1]!.content) as { section?: string; sources: Array<{ id: string; text: string }> };
+    if (userPayload.section) {
+      const first = userPayload.sources[0]!;
+      return Response.json({
+        model: 'mistral-small-latest',
+        choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ notes: `Key points from ${userPayload.section} [${first.id}]`, citations: [{ sourceId: first.id, quote: 'Important workshop discussion' }] }) } }],
+      });
+    }
+    const first = userPayload.sources[0]!;
+    return Response.json({
+      model: 'mistral-small-latest',
+      choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ answer: `Summary of the long workshop [${first.id}].`, citations: [{ sourceId: first.id, quote: 'Important workshop discussion' }], followUps: ['What are the next steps?'] }) } }],
+    });
+  };
+
+  const result = await create(fetcher).ask(input(), async stage => { stages.push(stage); });
+  expect(calls).toBeGreaterThanOrEqual(3);
+  expect(stages.some(stage => stage.startsWith('chunk 1/'))).toBe(true);
+  expect(stages).toContain('synthesizing');
+  expect(result.answer).toContain('Summary of the long workshop [S1].');
+  expect(result.citations).toHaveLength(1);
 });

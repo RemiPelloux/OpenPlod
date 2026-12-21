@@ -130,7 +130,7 @@ export const routerTranscriber = (database: Database): ComparisonTranscriber => 
     primary: config.transcriptionEngine, fallback: [],
     localOnly: readAiConfig(database).privacyMode === 'local-only' || config.privacyMode === 'local-only',
     beforeAttempt: provider => assertPrivacy(readAiConfig(database), provider),
-  }, { mistralApiKey: settings.mistralApiKey, deepgramApiKey: settings.deepgramApiKey, openaiApiKey: settings.openaiApiKey, assemblyaiApiKey: settings.assemblyaiApiKey });
+  }, { mistralApiKey: settings.mistralApiKey, deepgramApiKey: settings.deepgramApiKey, openaiApiKey: settings.openaiApiKey, assemblyaiApiKey: settings.assemblyaiApiKey, customApiKey: settings.customApiKey, customBaseUrl: config.customBaseUrl || readAiConfig(database).customBaseUrl });
   return router.transcribeFile(filePath, options);
 };
 
