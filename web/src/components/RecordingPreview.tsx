@@ -39,6 +39,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { RecordingBookmarks } from "./RecordingBookmarks";
 import {
   BOOKMARKS_CHANGED,
+  createBookmarkReadGuard,
   notifyBookmarksChanged,
   type RecordingBookmark,
 } from "@/lib/bookmarks";
@@ -116,14 +117,17 @@ export function RecordingPreview({
   }, [id, metadataRefresh]);
   useEffect(() => {
     const abort = new AbortController();
+    // Saving a highlight below reaches this guard through its change event.
+    const reads = createBookmarkReadGuard();
     const loadBookmarks = () => {
+      const isCurrent = reads.begin();
       fetch(apiUrl(`/recordings/${id}/bookmarks`), {
         headers: authenticatedHeaders(),
         signal: abort.signal,
       })
         .then(async (response) => {
           const data = await response.json();
-          if (response.ok && Array.isArray(data.data)) {
+          if (isCurrent() && response.ok && Array.isArray(data.data)) {
             setBookmarks(data.data);
           }
         })
@@ -139,8 +143,10 @@ export function RecordingPreview({
         }>
       ).detail;
       if (detail?.recordingId && detail.recordingId !== id) return;
-      if (Array.isArray(detail?.rows)) setBookmarks(detail.rows);
-      else loadBookmarks();
+      if (Array.isArray(detail?.rows)) {
+        reads.invalidate();
+        setBookmarks(detail.rows);
+      } else loadBookmarks();
     };
     setBookmarks([]);
     loadBookmarks();

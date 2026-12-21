@@ -3,7 +3,7 @@ import { BookmarkPlus, Play, Trash2 } from "@/components/icons"
 import { Button } from './ui/button'
 import { apiUrl, authenticatedHeaders } from '@/lib/runtime'
 import { formatDuration } from '@/lib/utils'
-import { BOOKMARKS_CHANGED, notifyBookmarksChanged, type RecordingBookmark } from '@/lib/bookmarks'
+import { BOOKMARKS_CHANGED, createBookmarkReadGuard, notifyBookmarksChanged, type RecordingBookmark } from '@/lib/bookmarks'
 import { t } from '@/i18n'
 
 export function RecordingBookmarks({ recordingId, currentTime, seek }: { recordingId: string; currentTime: number; seek: (seconds: number) => void }) {
@@ -14,15 +14,18 @@ export function RecordingBookmarks({ recordingId, currentTime, seek }: { recordi
 
   useEffect(() => {
     const abort = new AbortController()
+    // The mutations below reach this guard through their change event.
+    const reads = createBookmarkReadGuard()
     const load = () => {
+      const isCurrent = reads.begin()
       fetch(apiUrl(`/recordings/${recordingId}/bookmarks`), { headers: authenticatedHeaders(), signal: abort.signal }).then(async response => {
-        const data = await response.json(); if (!response.ok) throw new Error(data.error); setRows(data.data)
+        const data = await response.json(); if (!response.ok) throw new Error(data.error); if (isCurrent()) setRows(data.data)
       }).catch(e => { if (!abort.signal.aborted) setError(e.message) })
     }
     const onChanged = (event: Event) => {
       const detail = (event as CustomEvent<{ recordingId?: string; rows?: RecordingBookmark[] }>).detail
       if (detail?.recordingId && detail.recordingId !== recordingId) return
-      if (Array.isArray(detail?.rows)) setRows(detail.rows)
+      if (Array.isArray(detail?.rows)) { reads.invalidate(); setRows(detail.rows) }
       else load()
     }
     load()
