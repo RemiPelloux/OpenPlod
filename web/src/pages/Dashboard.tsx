@@ -362,6 +362,12 @@ export function Dashboard() {
         title: trimmed,
         revision: row.revision,
       });
+      // A list read that started before the PATCH finished still carries the
+      // old title and revision. Drop it, or its late answer undoes the rename
+      // and the next edit fails with a revision conflict. A dropped read
+      // skips its own cleanup, so the loading state is settled here.
+      revision.current++;
+      setLoading(false);
       setRecordings((current) =>
         current.map((item) =>
           // Only what a rename changes. The PATCH response carries no
