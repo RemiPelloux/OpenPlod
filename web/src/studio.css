@@ -1434,6 +1434,18 @@ body.is-dragging-recording {
 .preview-ai form svg {
   width: 17px;
 }
+.preview-ai-consent {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.preview-ai-consent input {
+  margin-top: 2px;
+  flex: none;
+}
 .preview-ai-actions {
   display: flex;
   gap: 7px;
@@ -1872,3 +1884,21 @@ body.is-dragging-recording {
     transform: none;
   }
 }
+
+.preview-ai-panel { display: flex; flex-direction: column; gap: 14px; }
+.preview-ai-answer { padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+.preview-ai-answer-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; font-size: 12px; color: var(--muted-foreground); }
+.preview-ai-copy { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 5px; color: var(--muted-foreground); }
+.preview-ai-copy:hover { background: var(--accent); color: var(--foreground); }
+.preview-ai-copy svg { width: 14px; height: 14px; }
+.preview-ai-status { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 8px; background: var(--secondary); color: var(--muted-foreground); font-size: 12px; }
+.preview-ai-status svg { width: 14px; height: 14px; }
+.preview-prompts-manager { display: flex; flex-direction: column; gap: 12px; }
+.preview-prompts-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; max-height: 240px; overflow-y: auto; }
+.preview-prompts-list li { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--secondary); }
+.preview-prompts-list li > div { min-width: 0; flex: 1; }
+.preview-prompts-list li strong { display: block; font-size: 13px; }
+.preview-prompts-list li p { margin: 2px 0 0; font-size: 12px; color: var(--muted-foreground); }
+.preview-prompts-form { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--border); padding-top: 12px; }
+.preview-prompts-form input, .preview-prompts-form textarea { width: 100%; border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-size: 13px; background: var(--background); color: var(--foreground); }
+.preview-prompts-empty { font-size: 12px; color: var(--muted-foreground); margin: 0; }
