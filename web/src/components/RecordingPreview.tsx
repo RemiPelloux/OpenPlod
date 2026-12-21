@@ -44,6 +44,7 @@ import { NoteDialog, SaveTranscriptDialog } from "./NoteDialogs";
 import { api, type CustomAction, type Recording } from "@/lib/api";
 import { aiSettingsApi } from "@/lib/ai-settings";
 import { buildInlineAiRequest, composerAfterSend } from "@/lib/preview-ai";
+import { useAiConsent } from "@/lib/ai-consent";
 import { askRecordings, type AiAnswer } from "@/lib/recording-ai";
 import { apiUrl, authenticatedHeaders, getRuntime } from "@/lib/runtime";
 import {
@@ -93,9 +94,9 @@ export function RecordingPreview({
   const [aiStage, setAiStage] = useState("");
   const [aiError, setAiError] = useState("");
   const [aiConversationId] = useState(() => crypto.randomUUID());
-  // Consent is asked in this panel and never assumed: transcript text only
-  // leaves the device after the user ticks the box, as on the AI page.
-  const [aiConsent, setAiConsent] = useState(false);
+  // Consent is never assumed: transcript text only leaves the device after
+  // the user ticks the box. The choice is the one shared with the AI page.
+  const [aiConsent, setAiConsent] = useAiConsent();
   const [aiProvider, setAiProvider] = useState("");
   const aiAbort = useRef<AbortController | null>(null);
   const [customPrompts, setCustomPrompts] = useState<CustomAction[]>([]);
