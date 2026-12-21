@@ -208,15 +208,17 @@ export function NotesPage() {
         <IconButton label={t('Export to folder')} disabled={busy} onClick={() => setExportOpen(true)}><FolderOpen /></IconButton>
         <Button size="sm" disabled={busy} onClick={createNote}><FilePlus2 />{t('New note')}</Button>
       </div></header>
-      <aside className={`notes-folders ${sidebarOpen ? 'is-open' : ''}`} aria-label={t('Note folders')}>
+      <div className={`notes-folders-pane ${sidebarOpen ? 'is-open' : ''}`}>
+      <aside className="notes-folders" aria-label={t('Note folders')}>
         <div className="notes-folders-title"><span>{t('Workspace')}</span><Button size="icon" variant="ghost" title={t('New folder')} aria-label={t('New folder')} disabled={busy} onClick={() => setFolderDialog('new')}><FolderPlus /></Button></div>
         {([{ id: 'all', name: t('All notes'), icon: NotebookPen }, { id: 'inbox', name: t('Inbox'), icon: Inbox }, { id: 'starred', name: t('Starred'), icon: Star }] as const).map(({ id, name, icon: Icon }) =>
           <button type="button" key={id} className={!activeView && view === id ? 'selected' : ''} aria-current={!activeView && view === id ? 'page' : undefined} onClick={() => selectView(id)}><Icon /><span>{name}</span></button>)}
         {savedViews.length > 0 && <div className="notes-saved-views" role="group" aria-label={t('Saved views')}>{savedViews.map(saved => <button type="button" key={saved.id} title={saved.name} className={activeView?.id === saved.id ? 'selected' : ''} aria-current={activeView?.id === saved.id ? 'page' : undefined} onClick={() => applySavedView(saved)}><SlidersHorizontal /><span>{saved.name}</span></button>)}</div>}
         <div className="notes-folder-tree">{folderPaths(folders).map(({ folder, depth, path }) => <button type="button" key={folder.id} title={path} style={{ paddingLeft: `${10 + Math.min(depth, 6) * 12}px` }} className={!activeView && view === folder.id ? 'selected' : ''} aria-current={!activeView && view === folder.id ? 'page' : undefined} onClick={() => selectView(folder.id)}><Folder /><span>{folder.name}</span><small>{folder.documentCount}</small></button>)}</div>
         <button type="button" className={!activeView && view === 'trash' ? 'selected' : ''} aria-current={!activeView && view === 'trash' ? 'page' : undefined} onClick={() => selectView('trash')}><Trash2 /><span>{t('Trash')}</span></button>
-        <ResizeHandle width={foldersPane.width} onChange={foldersPane.setWidth} onReset={foldersPane.reset} min={foldersPane.min} max={foldersPane.max} label={t('Resize folders panel')} />
       </aside>
+        <ResizeHandle width={foldersPane.width} onChange={foldersPane.setWidth} onReset={foldersPane.reset} min={foldersPane.min} max={foldersPane.max} label={t('Resize folders panel')} />
+      </div>
       <section className="notes-list" aria-label={t('Documents')}>
         <header><button className="notes-folder-toggle" type="button" aria-label={t('Toggle folders')} aria-expanded={sidebarOpen} onClick={() => setSidebarOpen(value => !value)}><Folder /></button><h2>{viewName}</h2><span>{page.total}</span>
           {activeView ? <DropdownMenu.Root><DropdownMenu.Trigger asChild><Button size="icon" variant="ghost" aria-label={t('Saved view actions')} title={t('Saved view actions')}><MoreHorizontal /></Button></DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content className="action-menu" align="end">
