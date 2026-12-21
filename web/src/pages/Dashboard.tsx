@@ -52,6 +52,7 @@ import { useResizableWidth } from "@/hooks/useResizableWidth";
 import { Button } from "@/components/ui/button";
 import { api, type Recording } from "@/lib/api";
 import { formatDuration } from "@/lib/utils";
+import { applySavedRenames, type SavedRename } from "@/lib/pending-renames";
 import { formatDate, t, tn } from "@/i18n";
 import { BatchTranscribe } from '@/components/BatchTranscribe'
 import { COLLECTIONS_EVENT, CollectionContextSubmenu, CollectionDropdownSubmenu, CollectionNameDialog } from '@/components/RecordingCollections'
@@ -328,6 +329,7 @@ export function Dashboard() {
   }, [loadCollections]);
   const collectionsChanged = () => window.dispatchEvent(new Event(COLLECTIONS_EVENT));
   const revision = useRef(0);
+  const savedRenames = useRef(new Map<string, SavedRename>());
   const [tagRecording, setTagRecording] = useState<Recording | null>(null);
   const [tagRefresh, setTagRefresh] = useState(0);
   const tagEditorOpen = useRef(false);
@@ -363,11 +365,9 @@ export function Dashboard() {
         revision: row.revision,
       });
       // A list read that started before the PATCH finished still carries the
-      // old title and revision. Drop it, or its late answer undoes the rename
-      // and the next edit fails with a revision conflict. A dropped read
-      // skips its own cleanup, so the loading state is settled here.
-      revision.current++;
-      setLoading(false);
+      // old title and revision. It is not dropped, because it may be the read
+      // for a filter the user just switched to; its rows are corrected instead.
+      savedRenames.current.set(row.id, { title: updated.title, revision: updated.revision });
       setRecordings((current) =>
         current.map((item) =>
           // Only what a rename changes. The PATCH response carries no
@@ -413,7 +413,7 @@ export function Dashboard() {
     try {
       const rows = await api.getRecordings({ retention, limit: "100", ...(collectionId ? { collection: collectionId } : {}) });
       if (ticket === revision.current) {
-        setRecordings(rows);
+        setRecordings(applySavedRenames(rows, savedRenames.current));
         setMore(rows.length === 100);
       }
     } catch (e) {
@@ -533,7 +533,8 @@ export function Dashboard() {
         ...(collectionId ? { collection: collectionId } : {}),
       });
       if (ticket === revision.current) {
-        setRecordings((current) => [...current, ...rows]);
+        const fresh = applySavedRenames(rows, savedRenames.current);
+        setRecordings((current) => [...current, ...fresh]);
         setMore(rows.length === 100);
       }
     } catch (e) {
