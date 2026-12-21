@@ -11,6 +11,9 @@ test('bookmarks persist, deduplicate, stay in bounds and follow recording retent
     expect(() => store.add(recordingId, { ...input, seconds: 21 })).toThrow('conflict');
     expect(() => store.add(recordingId, { ...input, seconds: 61 })).toThrow('outside');
     db.exec("UPDATE recordings SET retention_state='trash'"); expect(() => store.list(recordingId)).toThrow('Active');
-    db.exec("UPDATE recordings SET retention_state='active'"); expect(store.list(recordingId)).toHaveLength(1); expect(store.remove(recordingId, id)).toEqual([]);
+    db.exec("UPDATE recordings SET retention_state='active'"); expect(store.list(recordingId)).toHaveLength(1);
+    const renamed = store.rename(recordingId, id, { label: 'Final Decision' }) as Array<{ label: string }>;
+    expect(renamed[0]?.label).toBe('Final Decision');
+    expect(store.remove(recordingId, id)).toEqual([]);
   } finally { db.close(); }
 });
