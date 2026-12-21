@@ -15,9 +15,10 @@ const OGG_CAPTURE = Buffer.from('OggS', 'ascii');
 const PLAUD_STREAM_MAGIC = Buffer.from('PLAUD.AI', 'ascii');
 const PTAG_MAGIC = Buffer.from('PTAG', 'ascii');
 const FALLBACK_LABEL_RE = /^Plaud Highlight #\d+$/;
-const LEGACY_PLAUD_PREFIX_RE = /^Plaud · /;
 const MAX_HEADING_LENGTH = 58;
-const ENRICHED_HEADING_VERSION = 2;
+// 3: a scan is complete only when no imported bookmark still carries a numbered
+// fallback label. Scans that earlier versions recorded as complete are checked again.
+const ENRICHED_HEADING_VERSION = 3;
 const LEADING_FILLER_RE =
   /^(?:ähm?|hm+|mhm|also|okay|ok|gut|ja+|genau|naja|und zwar|sozusagen|quasi|halt|eben|so|well|um+|uh+|right|yeah|like|alors|bon|oui|euh|donc)[,.:;!\s-]+/i;
 
@@ -107,6 +108,15 @@ export function describeMarkerFromTranscript(
   segments: TranscriptSegmentLike[],
   index: number,
 ): string {
+  return headingFromTranscript(seconds, segments) ?? `Plaud Highlight #${index + 1}`;
+}
+
+/**
+ * The heading alone, or null when the transcript has no usable text near the
+ * marker. Callers decide what an unnamed marker is called, so text that cleans
+ * up to nothing (`...`) can never become an empty label.
+ */
+function headingFromTranscript(seconds: number, segments: TranscriptSegmentLike[]): string | null {
   const normalized = segments
     .map((segment) => ({
       start: typeof segment.start === 'number' ? segment.start : typeof segment.startTime === 'number' ? segment.startTime : NaN,
@@ -116,7 +126,7 @@ export function describeMarkerFromTranscript(
     .filter((segment) => Number.isFinite(segment.start) && segment.text.length > 0);
 
   if (normalized.length === 0) {
-    return `Plaud Highlight #${index + 1}`;
+    return null;
   }
 
   // Prefer segments starting around or shortly after the button press, then widen slightly before it.
@@ -128,14 +138,14 @@ export function describeMarkerFromTranscript(
   });
 
   if (nearby.length === 0) {
-    return `Plaud Highlight #${index + 1}`;
+    return null;
   }
 
   const fromPress = nearby.filter((segment) => segment.start >= seconds - 3);
   const chosen = fromPress.length > 0 ? fromPress : nearby;
   let combined = chosen.map((segment) => segment.text).join(' ').replace(/\s+/g, ' ').trim();
   if (!combined) {
-    return `Plaud Highlight #${index + 1}`;
+    return null;
   }
 
   // Strip spoken filler openers so the result reads like a crisp chapter heading.
@@ -151,17 +161,17 @@ export function describeMarkerFromTranscript(
   // Stop at the first natural sentence/clause boundary if it yields a compact heading.
   const firstClause = combined.match(/^([^.!?;\n]{12,58})(?:[.!?;\n]|(?:\s+[–—-]\s+))/);
   if (firstClause) {
-    return firstClause[1].replace(/[,;:\s]+$/, '').trim();
+    return firstClause[1].replace(/[,;:\s]+$/, '').trim() || null;
   }
 
   if (combined.length <= MAX_HEADING_LENGTH) {
-    return combined.replace(/[.!?,;:\s]+$/, '').trim();
+    return combined.replace(/[.!?,;:\s]+$/, '').trim() || null;
   }
 
   const slice = combined.slice(0, MAX_HEADING_LENGTH);
   const lastSpace = slice.lastIndexOf(' ');
-  const cut = lastSpace >= 20 ? slice.slice(0, lastSpace) : slice;
-  return `${cut.replace(/[,;:.!?\-–—]+$/, '').trim()}…`;
+  const cut = (lastSpace >= 20 ? slice.slice(0, lastSpace) : slice).replace(/[,;:.!?\-–—]+$/, '').trim();
+  return cut ? `${cut}…` : null;
 }
 
 function findOggSourcePath(filePath: string, recordingId: string): string | null {
@@ -199,12 +209,24 @@ function ensureScanTable(database: Database) {
   )`);
 }
 
+interface StoredBookmark {
+  id: string;
+  seconds: number;
+  label: string;
+  source?: string;
+}
+
+// Ownership comes from `source`, never from the label: a bookmark the user
+// created stays untouched even when its label looks like an imported one.
+function hasFallbackLabel(bookmark: StoredBookmark): boolean {
+  return bookmark.source === 'plaud' && FALLBACK_LABEL_RE.test(bookmark.label);
+}
+
 /**
  * Lazily and idempotently detects Plaud hardware markers (`PTAG`) in the
  * recording's `.ogg` source file and persists them as recording bookmarks.
- * If a recording was first opened before transcription finished, generic
- * `Plaud Highlight #N` labels are automatically upgraded once transcript
- * segments become available.
+ * Generic `Plaud Highlight #N` labels are upgraded as soon as the transcript
+ * has text near their marker, also when that text arrives with a later edit.
  */
 export function syncPlaudHardwareMarkers(
   database: Database,
@@ -223,40 +245,51 @@ export function syncPlaudHardwareMarkers(
     .get(recordingId) as { enriched: number } | null;
 
   const segments = loadTranscriptSegments(database, recordingId);
-  const hasSegments = segments.length > 0;
 
   if (scan) {
-    if (scan.enriched >= ENRICHED_HEADING_VERSION || !hasSegments) return;
-    // Upgrade fallback or legacy verbose `Plaud · …` labels to concise headings.
-    const existing = bookmarkStore.list(recordingId) as Array<{ id: string; seconds: number; label: string; source?: string }>;
-    let fallbackIndex = 0;
+    if (scan.enriched >= ENRICHED_HEADING_VERSION || segments.length === 0) return;
+    // Upgrade fallback labels to concise headings.
+    const existing = bookmarkStore.list(recordingId) as StoredBookmark[];
+    let unresolved = false;
     for (const bookmark of existing) {
-      const isUpgradeable =
-        FALLBACK_LABEL_RE.test(bookmark.label) ||
-        LEGACY_PLAUD_PREFIX_RE.test(bookmark.label);
-      if (!isUpgradeable) continue;
-      const heading = describeMarkerFromTranscript(bookmark.seconds, segments, fallbackIndex++);
-      if (heading !== bookmark.label || bookmark.source !== 'plaud') {
-        database
-          .query("UPDATE recording_bookmarks SET label = ?, source = 'plaud' WHERE recording_id = ? AND id = ?")
-          .run(heading, recordingId, bookmark.id);
+      if (!hasFallbackLabel(bookmark)) continue;
+      const heading = headingFromTranscript(bookmark.seconds, segments);
+      if (heading === null) {
+        // No text near this marker yet. It keeps its label, number included,
+        // and the scan stays open so a later transcript edit can still name it.
+        unresolved = true;
+        continue;
       }
+      database
+        .query('UPDATE recording_bookmarks SET label = ? WHERE recording_id = ? AND id = ?')
+        .run(heading, recordingId, bookmark.id);
     }
-    database
-      .query('UPDATE plaud_marker_scans SET enriched = ?, scanned_at = ? WHERE recording_id = ?')
-      .run(ENRICHED_HEADING_VERSION, new Date().toISOString(), recordingId);
+    if (!unresolved) {
+      database
+        .query('UPDATE plaud_marker_scans SET enriched = ?, scanned_at = ? WHERE recording_id = ?')
+        .run(ENRICHED_HEADING_VERSION, new Date().toISOString(), recordingId);
+    }
     return;
   }
 
+  // Nothing to scan yet. Recording no scan here lets a later request import the
+  // markers once an Ogg is attached, as a same-fingerprint import does.
   const oggPath = findOggSourcePath(recording.filePath, recordingId);
-  const markers = oggPath ? extractPlaudOggMarkers(oggPath) : [];
+  if (!oggPath) return;
+  const markers = extractPlaudOggMarkers(oggPath);
 
-  if (markers.length > 0) {
-    const existing = bookmarkStore.list(recordingId) as Array<{ id: string; seconds: number; label: string }>;
+  // One transaction: an interrupted import leaves neither bookmarks nor a scan
+  // row behind, so the retry starts over instead of resuming half-way.
+  database.transaction(() => {
+    const existing = bookmarkStore.list(recordingId) as StoredBookmark[];
     for (let i = 0; i < markers.length; i++) {
       const seconds = markers[i];
       if (recording.duration && seconds > recording.duration) continue;
-      const alreadyPresent = existing.some((item) => Math.abs(item.seconds - seconds) <= 2.5);
+      // An imported marker is recognized by its exact time, so close presses stay
+      // distinct. The wider window only keeps off a spot the user bookmarked.
+      const alreadyPresent = existing.some((item) =>
+        item.source === 'plaud' ? item.seconds === seconds : Math.abs(item.seconds - seconds) <= 2.5,
+      );
       if (alreadyPresent) continue;
       const label = describeMarkerFromTranscript(seconds, segments, i);
       bookmarkStore.add(recordingId, {
@@ -266,9 +299,10 @@ export function syncPlaudHardwareMarkers(
         source: 'plaud',
       });
     }
-  }
 
-  database
-    .query('INSERT OR REPLACE INTO plaud_marker_scans(recording_id, scanned_at, enriched) VALUES(?, ?, ?)')
-    .run(recordingId, new Date().toISOString(), hasSegments || markers.length === 0 ? ENRICHED_HEADING_VERSION : 0);
+    const unresolved = (bookmarkStore.list(recordingId) as StoredBookmark[]).some(hasFallbackLabel);
+    database
+      .query('INSERT OR REPLACE INTO plaud_marker_scans(recording_id, scanned_at, enriched) VALUES(?, ?, ?)')
+      .run(recordingId, new Date().toISOString(), unresolved ? 0 : ENRICHED_HEADING_VERSION);
+  })();
 }

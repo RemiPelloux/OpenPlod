@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RecordingBookmarks } from '../library/bookmarks';
@@ -58,6 +58,53 @@ function buildSyntheticPlaudOgg(markerMsList: number[]): Buffer {
   return Buffer.concat(pages);
 }
 
+type Library = { db: Database; store: RecordingBookmarks; recordingId: string; dir: string };
+
+/** A 300 s recording in a throwaway library; `markerMsList` null leaves it without an Ogg. */
+function withRecording(markerMsList: number[] | null, run: (library: Library) => void) {
+  const dir = mkdtempSync(join(tmpdir(), 'openplod-ptag-'));
+  const db = new Database(':memory:');
+  const recordingId = crypto.randomUUID();
+  try {
+    db.exec(`
+      CREATE TABLE recordings (
+        id TEXT PRIMARY KEY,
+        file_path TEXT NOT NULL,
+        duration_seconds INTEGER,
+        retention_state TEXT NOT NULL DEFAULT 'active'
+      );
+      CREATE TABLE transcripts (
+        id TEXT PRIMARY KEY,
+        recording_id TEXT NOT NULL,
+        segments TEXT,
+        created_at TEXT NOT NULL
+      );
+    `);
+    const filePath = join(dir, markerMsList ? 'sample.ogg' : 'sample.mp3');
+    if (markerMsList) writeFileSync(filePath, buildSyntheticPlaudOgg(markerMsList));
+    db.query('INSERT INTO recordings(id, file_path, duration_seconds) VALUES(?, ?, ?)').run(recordingId, filePath, 300);
+    run({ db, store: new RecordingBookmarks(db), recordingId, dir });
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function setTranscript({ db, recordingId }: Library, segments: Array<{ start: number; end: number; text: string }>) {
+  db.query('DELETE FROM transcripts WHERE recording_id = ?').run(recordingId);
+  db.query('INSERT INTO transcripts(id, recording_id, segments, created_at) VALUES(?, ?, ?, ?)').run(
+    crypto.randomUUID(),
+    recordingId,
+    JSON.stringify(segments),
+    new Date().toISOString(),
+  );
+}
+
+function rows({ store, recordingId }: Library) {
+  const list = store.list(recordingId) as Array<{ id: string; seconds: number; label: string; source: string }>;
+  return list.map((row) => [row.seconds, row.label, row.source]);
+}
+
 describe('extractPlaudOggMarkersFromBuffer', () => {
   test('extracts sorted and deduplicated PTAG timestamps from PLAUD.AI stream', () => {
     const buffer = buildSyntheticPlaudOgg([120_500, 15_000, 15_800, 3_600_250]);
@@ -86,6 +133,11 @@ describe('describeMarkerFromTranscript', () => {
 
   test('falls back to numbered highlight label without transcript', () => {
     expect(describeMarkerFromTranscript(42, [], 2)).toBe('Plaud Highlight #3');
+  });
+
+  test('falls back to the numbered label when the nearby text cleans up to nothing', () => {
+    expect(describeMarkerFromTranscript(30, [{ start: 29, end: 36, text: '...' }], 0)).toBe('Plaud Highlight #1');
+    expect(describeMarkerFromTranscript(30, [{ start: 29, end: 36, text: '.'.repeat(80) }], 4)).toBe('Plaud Highlight #5');
   });
 });
 
@@ -148,5 +200,146 @@ describe('syncPlaudHardwareMarkers', () => {
       db.close();
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test('imports every marker when the text near one of them is only punctuation', () => {
+    withRecording([30_000, 125_000], (library) => {
+      setTranscript(library, [
+        { start: 29, end: 36, text: '...' },
+        { start: 124, end: 132, text: 'Action item: send contract draft Friday.' },
+      ]);
+      syncPlaudHardwareMarkers(library.db, library.store, library.recordingId);
+      expect(rows(library)).toEqual([
+        [30, 'Plaud Highlight #1', 'plaud'],
+        [125, 'Action item: send contract draft Friday', 'plaud'],
+      ]);
+    });
+  });
+
+  test('never stores an empty label when a later transcript has only punctuation near a marker', () => {
+    withRecording([30_000], (library) => {
+      syncPlaudHardwareMarkers(library.db, library.store, library.recordingId);
+      setTranscript(library, [{ start: 29, end: 36, text: '...' }]);
+      syncPlaudHardwareMarkers(library.db, library.store, library.recordingId);
+      expect(rows(library)).toEqual([[30, 'Plaud Highlight #1', 'plaud']]);
+    });
+  });
+
+  test('upgrades a numbered label once a later transcript has text near that marker', () => {
+    withRecording([30_000, 125_000], (library) => {
+      syncPlaudHardwareMarkers(library.db, library.store, library.recordingId);
+      setTranscript(library, [{ start: 29, end: 36, text: 'Budget approved for phase two.' }]);
+      syncPlaudHardwareMarkers(library.db, library.store, library.recordingId);
+      expect(rows(library)).toEqual([
+        [30, 'Budget approved for phase two', 'plaud'],
+        [125, 'Plaud Highlight #2', 'plaud'],
+      ]);
+
+      setTranscript(library, [
+        { start: 29, end: 36, text: 'Budget approved for phase two.' },
+        { start: 124, end: 132, text: 'Action item: send contract draft Friday.' },
+      ]);
+      syncPlaudHardwareMarkers(library.db, library.store, library.recordingId);
+      expect(rows(library)).toEqual([
+        [30, 'Budget approved for phase two', 'plaud'],
+        [125, 'Action item: send contract draft Friday', 'plaud'],
+      ]);
+    });
+  });
+
+  test('checks a scan again that an earlier version recorded as complete', () => {
+    withRecording([30_000], (library) => {
+      syncPlaudHardwareMarkers(library.db, library.store, library.recordingId);
+      library.db.query('UPDATE plaud_marker_scans SET enriched = 2 WHERE recording_id = ?').run(library.recordingId);
+      setTranscript(library, [{ start: 29, end: 36, text: 'Budget approved for phase two.' }]);
+      syncPlaudHardwareMarkers(library.db, library.store, library.recordingId);
+      expect(rows(library)).toEqual([[30, 'Budget approved for phase two', 'plaud']]);
+    });
+  });
+
+  test('leaves a manual bookmark alone even when its label looks like an imported one', () => {
+    withRecording([30_000], (library) => {
+      library.store.add(library.recordingId, { id: crypto.randomUUID(), seconds: 200, label: 'Plaud Highlight #1' });
+      library.store.add(library.recordingId, { id: crypto.randomUUID(), seconds: 250, label: 'Plaud · my own note' });
+      syncPlaudHardwareMarkers(library.db, library.store, library.recordingId);
+      setTranscript(library, [
+        { start: 29, end: 36, text: 'Budget approved for phase two.' },
+        { start: 199, end: 206, text: 'Hiring plan for the next quarter.' },
+        { start: 249, end: 256, text: 'Closing remarks and next meeting.' },
+      ]);
+      syncPlaudHardwareMarkers(library.db, library.store, library.recordingId);
+      expect(rows(library)).toEqual([
+        [30, 'Budget approved for phase two', 'plaud'],
+        [200, 'Plaud Highlight #1', 'manual'],
+        [250, 'Plaud · my own note', 'manual'],
+      ]);
+    });
+  });
+
+  test('keeps the number of a marker without nearby text after another marker was renamed', () => {
+    withRecording([30_000, 125_000], (library) => {
+      syncPlaudHardwareMarkers(library.db, library.store, library.recordingId);
+      const first = (library.store.list(library.recordingId) as Array<{ id: string }>)[0];
+      library.store.rename(library.recordingId, first.id, { label: 'Decision' });
+      setTranscript(library, [{ start: 250, end: 258, text: 'Closing remarks and next meeting.' }]);
+      syncPlaudHardwareMarkers(library.db, library.store, library.recordingId);
+      expect(rows(library)).toEqual([
+        [30, 'Decision', 'plaud'],
+        [125, 'Plaud Highlight #2', 'plaud'],
+      ]);
+    });
+  });
+
+  test('imports two close markers again after the first attempt was interrupted', () => {
+    class InterruptedBookmarks extends RecordingBookmarks {
+      private adds = 0;
+      add(recordingId: string, input: unknown) {
+        if (++this.adds === 2) throw new Error('interrupted');
+        return super.add(recordingId, input);
+      }
+    }
+    withRecording([30_000, 32_000], (library) => {
+      const store = new InterruptedBookmarks(library.db);
+      expect(() => syncPlaudHardwareMarkers(library.db, store, library.recordingId)).toThrow('interrupted');
+      // Nothing of a failed attempt stays behind.
+      expect(rows(library)).toEqual([]);
+      syncPlaudHardwareMarkers(library.db, store, library.recordingId);
+      syncPlaudHardwareMarkers(library.db, store, library.recordingId);
+      expect(rows(library)).toEqual([
+        [30, 'Plaud Highlight #1', 'plaud'],
+        [32, 'Plaud Highlight #2', 'plaud'],
+      ]);
+    });
+  });
+
+  test('tells its own earlier markers apart by time and keeps off a spot the user bookmarked', () => {
+    withRecording([30_000, 32_000, 101_000], (library) => {
+      // Left behind by an import that stopped after its first marker.
+      library.store.add(library.recordingId, { id: crypto.randomUUID(), seconds: 30, label: 'Plaud Highlight #1', source: 'plaud' });
+      library.store.add(library.recordingId, { id: crypto.randomUUID(), seconds: 100, label: 'My note' });
+      syncPlaudHardwareMarkers(library.db, library.store, library.recordingId);
+      expect(rows(library)).toEqual([
+        [30, 'Plaud Highlight #1', 'plaud'],
+        [32, 'Plaud Highlight #2', 'plaud'],
+        [100, 'My note', 'manual'],
+      ]);
+    });
+  });
+
+  test('imports the markers of an Ogg that is attached after the first bookmark request', () => {
+    withRecording(null, (library) => {
+      syncPlaudHardwareMarkers(library.db, library.store, library.recordingId);
+      expect(rows(library)).toEqual([]);
+
+      const originals = join(library.dir, 'originals', library.recordingId);
+      mkdirSync(originals, { recursive: true });
+      writeFileSync(join(originals, 'decoded-original.ogg'), buildSyntheticPlaudOgg([30_000, 125_000]));
+      syncPlaudHardwareMarkers(library.db, library.store, library.recordingId);
+      syncPlaudHardwareMarkers(library.db, library.store, library.recordingId);
+      expect(rows(library)).toEqual([
+        [30, 'Plaud Highlight #1', 'plaud'],
+        [125, 'Plaud Highlight #2', 'plaud'],
+      ]);
+    });
   });
 });
