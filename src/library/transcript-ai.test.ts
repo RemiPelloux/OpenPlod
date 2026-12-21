@@ -36,9 +36,9 @@ describe('input guards', () => {
     expect(sent).toHaveLength(0);
   });
 
-  test('refuses an oversized transcript rather than truncating it', async () => {
+  test('refuses an oversized transcript over 2 MB rather than truncating it', async () => {
     const { complete, sent } = stub('ignored');
-    const huge = 'word '.repeat(30_000);
+    const huge = 'word '.repeat(450_000);
     await expect(proposeCleanup(huge, { punctuation: true }, { selection, complete }))
       .rejects.toThrow(/has not been truncated or sent/i);
     expect(sent).toHaveLength(0);
