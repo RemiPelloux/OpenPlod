@@ -10,6 +10,43 @@ import { PRICE_LABEL, PRICES_AS_OF, speechPrices, textPrices } from '../ai/prici
 import { estimateRecordings, monthToDate } from '../ai/spending';
 
 const estimateSchema = z.object({ recordingIds: z.array(z.string().uuid()).min(1).max(500), overrides: z.record(z.string().regex(/^transcription/), z.unknown()).optional() }).strict();
+
+export type LocalEndpointStatus = {
+  id: 'lm-studio' | 'ollama' | 'llama-cpp' | 'vllm';
+  label: string;
+  provider: 'ollama' | 'custom';
+  baseUrl: string;
+  reachable: boolean;
+  models: string[];
+};
+
+const EMBEDDING_MODEL = /embed|rerank/i;
+
+function sortModelIds(ids: string[]): string[] {
+  const unique = [...new Set(ids.map(id => id.trim()).filter(Boolean))];
+  return unique.sort((a, b) => {
+    const aEmbed = EMBEDDING_MODEL.test(a) ? 1 : 0;
+    const bEmbed = EMBEDDING_MODEL.test(b) ? 1 : 0;
+    return aEmbed - bEmbed || a.localeCompare(b);
+  });
+}
+
+async function fetchOpenAiModels(baseUrl: string, fetcher: typeof fetch, apiKey?: string, timeoutMs = 4000): Promise<string[]> {
+  const headers: Record<string, string> = apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
+  const response = await fetcher(`${baseUrl}/models`, { headers, redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
+  if (!response.ok) throw new Error(`Endpoint returned HTTP ${response.status}.`);
+  const payload = await response.json() as { data?: Array<{ id?: unknown }> };
+  const ids = Array.isArray(payload?.data) ? payload.data.map(item => (typeof item?.id === 'string' ? item.id : '')).filter(Boolean) : [];
+  return sortModelIds(ids);
+}
+
+const LOCAL_PROBES: Array<{ id: LocalEndpointStatus['id']; label: string; provider: 'ollama' | 'custom'; baseUrl: string }> = [
+  { id: 'lm-studio', label: 'LM Studio', provider: 'custom', baseUrl: 'http://127.0.0.1:1234/v1' },
+  { id: 'ollama', label: 'Ollama', provider: 'ollama', baseUrl: 'http://127.0.0.1:11434' },
+  { id: 'llama-cpp', label: 'llama.cpp', provider: 'custom', baseUrl: 'http://127.0.0.1:8080/v1' },
+  { id: 'vllm', label: 'vLLM', provider: 'custom', baseUrl: 'http://127.0.0.1:8000/v1' },
+];
+
 export function createAiSettingsApi(database: Database, fetcher: typeof fetch = fetch) {
   const app = new Hono();
   app.get('/', c => {
@@ -41,6 +78,39 @@ export function createAiSettingsApi(database: Database, fetcher: typeof fetch = 
   app.get('/ollama-models', async c => {
     try { return c.json({ success: true, data: await installedOllamaModels(fetcher) }); }
     catch { return c.json({ success: false, error: 'Local Ollama is unavailable. Start Ollama on this computer.' }, 503); }
+  });
+  /** Probe well-known loopback-only local AI servers (LM Studio, Ollama, llama.cpp, vLLM). */
+  app.get('/local-endpoints', async c => {
+    const results: LocalEndpointStatus[] = await Promise.all(LOCAL_PROBES.map(async probe => {
+      try {
+        const models = probe.provider === 'ollama'
+          ? sortModelIds(await installedOllamaModels(fetcher))
+          : await fetchOpenAiModels(probe.baseUrl, fetcher, undefined, 1200);
+        return { ...probe, reachable: true, models };
+      } catch {
+        return { ...probe, reachable: false, models: [] };
+      }
+    }));
+    return c.json({ success: true, data: results });
+  });
+  /** List models exposed by a configured or candidate OpenAI-compatible custom endpoint. */
+  app.get('/custom-models', async c => {
+    const config = readAiConfig(database);
+    const candidate = (c.req.query('baseUrl') || config.customBaseUrl || '').trim();
+    if (!candidate) return c.json({ success: false, error: 'Enter a custom endpoint URL first.' }, 400);
+    let endpoint: { base: string; loopback: boolean };
+    try { endpoint = customEndpoint(candidate); }
+    catch (error) { return c.json({ success: false, error: (error as Error).message }, 400); }
+    if (config.privacyMode === 'local-only' && !endpoint.loopback) {
+      return c.json({ success: false, error: 'Local-only mode blocks non-local endpoints.' }, 403);
+    }
+    try {
+      const key = credential(database, 'custom');
+      const models = await fetchOpenAiModels(endpoint.base, fetcher, key, 5000);
+      return c.json({ success: true, data: models });
+    } catch {
+      return c.json({ success: false, error: 'Could not load models from this endpoint.' }, 503);
+    }
   });
   /** A local model's context window (AI-13). `null` means Ollama did not report one. */
   app.get('/ollama-context', async c => {
