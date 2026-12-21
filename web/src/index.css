@@ -105,11 +105,44 @@ button:focus-visible, a:focus-visible, select:focus-visible { outline: 2px solid
 
 .desktop-sidebar {
   display: none;
-  width: 208px;
-  flex: 0 0 208px;
+  position: relative;
+  width: var(--sidebar-width, 208px);
+  flex: 0 0 var(--sidebar-width, 208px);
   flex-direction: column;
   border-right: 1px solid var(--border);
   background: var(--sidebar);
+}
+
+.pane-resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  cursor: col-resize;
+  z-index: 20;
+  touch-action: none;
+}
+.pane-resize-handle::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+.pane-resize-right { right: 0; }
+.pane-resize-right::after { right: 0; }
+.pane-resize-left { left: -12px; width: 12px; }
+.pane-resize-left::after { left: 5px; }
+.pane-resize-handle:hover::after,
+.pane-resize-handle:focus-visible::after,
+.pane-resize-handle.is-dragging::after {
+  background: var(--ring);
+}
+.pane-resize-handle:focus-visible { outline: none; }
+@media (max-width: 767px) {
+  .pane-resize-handle { display: none; }
 }
 
 .sidebar-brand { display: flex; min-height: 68px; align-items: center; padding: 20px; }

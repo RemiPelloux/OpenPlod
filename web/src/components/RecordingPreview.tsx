@@ -29,6 +29,10 @@ import {
   ListTree,
   MessageSquare,
   Code,
+  Sparkles,
+  Plus,
+  Trash2,
+  ChevronDown,
 } from "@/components/icons";
 import { loadWaveform } from '@/lib/audio-loader';
 import { IconButton } from './ui/icon-button';
@@ -36,8 +40,13 @@ import { PlaybackSpeedMenu } from './PlaybackSpeedMenu';
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Button } from "./ui/button";
 import { RecordingBookmarks } from "./RecordingBookmarks";
-import { SaveTranscriptDialog } from "./NoteDialogs";
-import { api, type Recording } from "@/lib/api";
+import { NoteDialog, SaveTranscriptDialog } from "./NoteDialogs";
+import { AiCitations } from "./AiCitations";
+import { api, type CustomAction, type Recording } from "@/lib/api";
+import { aiSettingsApi } from "@/lib/ai-settings";
+import { buildInlineAiRequest, composerAfterSend } from "@/lib/preview-ai";
+import { useAiConsent } from "@/lib/ai-consent";
+import { askRecordings, type AiAnswer } from "@/lib/recording-ai";
 import { apiUrl, authenticatedHeaders, getRuntime } from "@/lib/runtime";
 import {
   exportDocument,
@@ -82,6 +91,59 @@ export function RecordingPreview({
   }, [recording?.segments]);
   const [audioError, setAudioError] = useState('');
   const [audioAttempt, setAudioAttempt] = useState(0);
+  const [aiAnswers, setAiAnswers] = useState<AiAnswer[]>([]);
+  const [aiStage, setAiStage] = useState("");
+  const [aiError, setAiError] = useState("");
+  const [aiConversationId] = useState(() => crypto.randomUUID());
+  // Consent is never assumed: transcript text only leaves the device after
+  // the user ticks the box. The choice is the one shared with the AI page.
+  const [aiConsent, setAiConsent] = useAiConsent();
+  const [aiProvider, setAiProvider] = useState("");
+  const aiAbort = useRef<AbortController | null>(null);
+  const [customPrompts, setCustomPrompts] = useState<CustomAction[]>([]);
+  const [promptsOpen, setPromptsOpen] = useState(false);
+  const [promptName, setPromptName] = useState("");
+  const [promptInstruction, setPromptInstruction] = useState("");
+  const [promptBusy, setPromptBusy] = useState(false);
+  const [promptError, setPromptError] = useState("");
+  const [confirmPromptId, setConfirmPromptId] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    api.listCustomActions().then((rows) => {
+      if (active) setCustomPrompts(rows);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+  const saveNewPrompt = async () => {
+    const name = promptName.trim();
+    const instruction = promptInstruction.trim();
+    if (!name || !instruction || promptBusy) return;
+    setPromptBusy(true);
+    setPromptError("");
+    try {
+      const created = await api.createCustomAction({ name, instruction });
+      setCustomPrompts((rows) => [...rows, created]);
+      setPromptName("");
+      setPromptInstruction("");
+    } catch (e) {
+      setPromptError(e instanceof Error ? e.message : t("Could not save prompt."));
+    } finally {
+      setPromptBusy(false);
+    }
+  };
+  const removePrompt = async (actionId: string) => {
+    setPromptBusy(true);
+    setPromptError("");
+    try {
+      await api.deleteCustomAction(actionId);
+      setCustomPrompts((rows) => rows.filter((row) => row.id !== actionId));
+      setConfirmPromptId(null);
+    } catch (e) {
+      setPromptError(e instanceof Error ? e.message : t("Could not delete prompt."));
+    } finally {
+      setPromptBusy(false);
+    }
+  };
   const notesRevision = useRef<number | null>(null);
   const notesBase = useRef("");
   const container = useRef<HTMLDivElement>(null),
@@ -184,8 +246,66 @@ export function RecordingPreview({
   const canDownloadAudio = !!recording && (!!audioUrl.current || getRuntime().mode !== 'browser');
   const seek = (seconds: number) =>
     wave.current?.setTime(Math.max(0, Math.min(duration, seconds)));
-  const ask = (prompt: string) =>
-    navigate(`/ai?${new URLSearchParams({ recording: id, question: prompt })}`);
+  useEffect(() => () => aiAbort.current?.abort(), []);
+  // The provider is shown in the consent label, so the user sees where the
+  // transcript goes before allowing it. Unknown stays "" and is not sent.
+  useEffect(() => {
+    let alive = true;
+    aiSettingsApi
+      .get()
+      .then((settings) => {
+        if (alive) setAiProvider(settings.chatProvider);
+      })
+      .catch(() => {
+        /* label falls back to "the configured provider" */
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const ask = async (prompt: string) => {
+    const trimmed = prompt.trim();
+    if (!trimmed || aiAbort.current) return;
+    setTab("AI Summary");
+    const request = buildInlineAiRequest({
+      id: crypto.randomUUID(),
+      conversationId: aiConversationId,
+      recordingId: id,
+      question: trimmed,
+      consent: aiConsent,
+      provider: aiProvider,
+    });
+    if (!request) {
+      setAiError(t("Allow sending passages first"));
+      return;
+    }
+    setAiError("");
+    setAiStage("context");
+    const controller = new AbortController();
+    aiAbort.current = controller;
+    try {
+      const answer = await askRecordings(
+        request,
+        (stage) => {
+          if (!controller.signal.aborted) setAiStage(stage);
+        },
+        controller.signal,
+      );
+      if (!controller.signal.aborted) {
+        setAiAnswers((rows) => [...rows, answer]);
+        setQuestion((draft) => composerAfterSend(draft, trimmed));
+      }
+    } catch (e) {
+      if (!controller.signal.aborted) {
+        setAiError(e instanceof Error ? e.message : t("AI request failed."));
+      }
+    } finally {
+      if (aiAbort.current === controller) {
+        aiAbort.current = null;
+        setAiStage("");
+      }
+    }
+  };
   const saveNotes = async () => {
     if (!recording) return;
     setBusy(true);
@@ -541,25 +661,89 @@ export function RecordingPreview({
             </div>
           ))}
         {tab === "AI Summary" && (
-          <div className="markdown-document">
+          <div className="markdown-document preview-ai-panel">
+            <label className="preview-ai-consent">
+              <input
+                type="checkbox"
+                checked={aiConsent}
+                disabled={!!aiStage}
+                onChange={(e) => {
+                  setAiConsent(e.target.checked);
+                  if (e.target.checked) setAiError("");
+                }}
+              />
+              <span>
+                {aiProvider === "ollama"
+                  ? t("Allow local Ollama to process selected transcripts.")
+                  : t("Allow selected transcript text to be sent to {provider}.", {
+                      provider: aiProvider || t("the configured provider"),
+                    })}
+              </span>
+            </label>
+            {aiError && (
+              <p className="device-error" role="alert">
+                {aiError}
+              </p>
+            )}
+            {aiAnswers.map((answer) => (
+              <article key={answer.id} className="preview-ai-answer">
+                <div className="preview-ai-answer-head">
+                  <strong>{answer.question}</strong>
+                  <button
+                    type="button"
+                    className="preview-ai-copy"
+                    title={t("Copy answer")}
+                    aria-label={t("Copy answer")}
+                    onClick={() => {
+                      void navigator.clipboard
+                        .writeText(answer.answer)
+                        .then(() => setNotice(t("Copied")))
+                        .catch(() => setError(t("Clipboard unavailable.")));
+                    }}
+                  >
+                    <Copy />
+                  </button>
+                </div>
+                {/* No images: a model-written image URL would be fetched by
+                    the browser build and can carry text to another host. */}
+                <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ img: () => null }}>
+                  {answer.answer}
+                </ReactMarkdown>
+                <AiCitations answer={answer} />
+              </article>
+            ))}
+            {aiStage && (
+              <div className="preview-ai-progress" role="status">
+                <Loader2 className="animate-spin" />
+                <span>{t("Generating AI response...")}</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => aiAbort.current?.abort()}
+                >
+                  {t("Cancel")}
+                </Button>
+              </div>
+            )}
             {recording?.summary ? (
               <ReactMarkdown remarkPlugins={[remarkGfm]}>
                 {recording.summary}
               </ReactMarkdown>
-            ) : (
+            ) : !aiAnswers.length && !aiStage ? (
               <div className="preview-empty">
                 <AlignLeft />
                 <p>{t("No saved summary yet.")}</p>
                 <Button
                   disabled={!recording?.transcriptText}
                   onClick={() =>
-                    ask(t("Summarize this recording with source citations."))
+                    void ask(t("Summarize this recording with source citations."))
                   }
                 >
                   <AlignLeft />{t("Summarize recording")}
                 </Button>
               </div>
-            )}
+            ) : null}
           </div>
         )}
         {tab === "Notes" && (
@@ -639,28 +823,60 @@ export function RecordingPreview({
             type="submit"
             title={t("Ask AI")}
             aria-label={t("Ask AI")}
-            disabled={!question.trim() || !recording?.transcriptText}
+            disabled={!question.trim() || !recording?.transcriptText || !!aiStage}
           >
-            <ArrowUp />
+            {aiStage ? <Loader2 className="animate-spin" /> : <ArrowUp />}
           </button>
         </form>
         <div className="preview-ai-actions">
           <button
-            disabled={!recording?.transcriptText}
-            onClick={() => ask(t("Summarize this meeting with source citations."))}
+            disabled={!recording?.transcriptText || !!aiStage}
+            onClick={() => void ask(t("Summarize this meeting with source citations."))}
           >
             <AlignLeft />{t("Summary")}
           </button>
           <button
-            disabled={!recording?.transcriptText}
+            disabled={!recording?.transcriptText || !!aiStage}
             onClick={() =>
-              ask(
+              void ask(
                 t("Extract explicitly mentioned action items with source citations."),
               )
             }
           >
             <ListChecks />{t("Action items")}
           </button>
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild>
+              <button
+                type="button"
+                disabled={!recording?.transcriptText || !!aiStage}
+              >
+                <Sparkles />{t("Prompts")}<ChevronDown />
+              </button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content className="action-menu" align="start" sideOffset={6}>
+                {customPrompts.length > 0 ? (
+                  customPrompts.map((item) => (
+                    <DropdownMenu.Item
+                      key={item.id}
+                      onSelect={() => void ask(item.instruction)}
+                    >
+                      <Sparkles />{item.name}
+                    </DropdownMenu.Item>
+                  ))
+                ) : (
+                  <DropdownMenu.Item disabled>
+                    {t("No custom prompts yet")}
+                  </DropdownMenu.Item>
+                )}
+                <DropdownMenu.Separator />
+                <DropdownMenu.Item onSelect={() => setPromptsOpen(true)}>
+                  <Plus />{t("Manage prompts")}
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
           {recording && (
             <SaveTranscriptDialog
               recordingId={id}
@@ -670,6 +886,92 @@ export function RecordingPreview({
             />
           )}
         </div>
+        {promptsOpen && (
+          <NoteDialog
+            title={t("Custom prompts")}
+            description={t("Save reusable AI prompt templates for any recording.")}
+            onClose={() => { setPromptsOpen(false); setConfirmPromptId(null); setPromptError(""); }}
+            busy={promptBusy}
+          >
+            <div className="space-y-4">
+              {promptError && <p className="note-error" role="alert">{promptError}</p>}
+              {customPrompts.length > 0 && (
+                <ul className="divide-y rounded-md border">
+                  {customPrompts.map((item) => (
+                    <li key={item.id} className="flex items-start justify-between gap-3 p-2.5 text-sm">
+                      <div className="min-w-0 flex-1">
+                        <p className="font-medium truncate">{item.name}</p>
+                        <p className="text-xs text-muted-foreground line-clamp-2">{item.instruction}</p>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={promptBusy || !recording?.transcriptText || !!aiStage}
+                          onClick={() => { setPromptsOpen(false); void ask(item.instruction); }}
+                        >
+                          {t("Run")}
+                        </Button>
+                        {confirmPromptId === item.id ? (
+                          <>
+                            <Button type="button" size="sm" variant="destructive" disabled={promptBusy} onClick={() => void removePrompt(item.id)}>
+                              {t("Confirm delete")}
+                            </Button>
+                            <Button type="button" size="sm" variant="ghost" disabled={promptBusy} onClick={() => setConfirmPromptId(null)}>
+                              {t("Cancel")}
+                            </Button>
+                          </>
+                        ) : (
+                          <Button type="button" size="sm" variant="ghost" disabled={promptBusy} aria-label={t("Delete")} onClick={() => setConfirmPromptId(item.id)}>
+                            <Trash2 />
+                          </Button>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void saveNewPrompt();
+                }}
+              >
+                <label>
+                  {t("Prompt name")}
+                  <input
+                    required
+                    maxLength={80}
+                    value={promptName}
+                    onChange={(e) => setPromptName(e.target.value)}
+                    placeholder={t("e.g. Executive summary, Client follow-up email")}
+                  />
+                </label>
+                <label>
+                  {t("Prompt instruction")}
+                  <textarea
+                    required
+                    rows={4}
+                    maxLength={4000}
+                    value={promptInstruction}
+                    onChange={(e) => setPromptInstruction(e.target.value)}
+                    placeholder={t("Describe how the AI should analyze or summarize the recording...")}
+                  />
+                </label>
+                <footer>
+                  <Button type="button" variant="ghost" disabled={promptBusy} onClick={() => setPromptsOpen(false)}>
+                    {t("Close")}
+                  </Button>
+                  <Button type="submit" disabled={promptBusy || !promptName.trim() || !promptInstruction.trim()}>
+                    {promptBusy ? <Loader2 className="animate-spin" /> : <Plus />}
+                    {t("Add prompt")}
+                  </Button>
+                </footer>
+              </form>
+            </div>
+          </NoteDialog>
+        )}
         {notice && (
           <p className="preview-notice" role="status">
             {notice}

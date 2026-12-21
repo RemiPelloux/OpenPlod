@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { ArrowLeft, BookmarkPlus, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Download, FilePlus2, FileText, Folder, FolderOpen, FolderPlus, History, Inbox, Loader2, MoreHorizontal, NotebookPen, Pencil, RefreshCw, RotateCcw, Save, Search, Send, SlidersHorizontal, Sparkles, Star, Trash2, Upload, X } from "@/components/icons"
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { DocumentCanvas } from '@/components/DocumentCanvas'
+import { ResizeHandle } from '@/components/ResizeHandle'
+import { useResizableWidth } from '@/hooks/useResizableWidth'
 import { FolderSelect, NoteDialog, SendNoteDialog } from '@/components/NoteDialogs'
 import { NoteMetadata } from '@/components/NoteMetadata'
 import { MarkdownExportDialog } from '@/components/MarkdownExportDialog'
@@ -51,6 +53,8 @@ export function NotesPage() {
   const [historyOpen, setHistoryOpen] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const importRef = useRef<HTMLInputElement>(null)
+  const foldersPane = useResizableWidth('notes-folders', 180, 140, 360)
+  const listPane = useResizableWidth('notes-list', 270, 200, 520)
   const dirty = !!document && (title !== document.title || content !== document.content || folderDraft !== (document.folderId || ''))
   const selectedFolder = folders.find(folder => folder.id === view)
   const targetFolder = selectedFolder?.id || null
@@ -197,14 +201,15 @@ export function NotesPage() {
     <input type="file" ref={importRef} multiple accept=".md,.markdown,text/markdown" className="sr-only" aria-label={t('Import Markdown files')} tabIndex={-1} onChange={event => { const files = [...(event.target.files || [])]; event.target.value = ''; void importFiles(files) }} />
     {error && <div className="notes-message note-error" role="alert"><span>{error}</span><button type="button" onClick={() => setError('')} aria-label={t('Dismiss error')}><X /></button></div>}
     {notice && <div className="notes-message" role="status"><Check /><span>{notice}</span></div>}
-    <div className="notes-columns">
+    <div className="notes-columns" style={{ '--notes-folders-width': `${foldersPane.width}px`, '--notes-list-width': `${listPane.width}px` } as CSSProperties}>
       <header className="notes-heading"><div><h1>{t('Documents')}</h1></div><div>
         <IconButton asChild label={t('Open transcripts')}><Link to="/transcripts"><FileText /></Link></IconButton>
         <IconButton label={t('Import Markdown')} disabled={busy} onClick={() => importRef.current?.click()}><Upload /></IconButton>
         <IconButton label={t('Export to folder')} disabled={busy} onClick={() => setExportOpen(true)}><FolderOpen /></IconButton>
         <Button size="sm" disabled={busy} onClick={createNote}><FilePlus2 />{t('New note')}</Button>
       </div></header>
-      <aside className={`notes-folders ${sidebarOpen ? 'is-open' : ''}`} aria-label={t('Note folders')}>
+      <div className={`notes-folders-pane ${sidebarOpen ? 'is-open' : ''}`}>
+      <aside className="notes-folders" aria-label={t('Note folders')}>
         <div className="notes-folders-title"><span>{t('Workspace')}</span><Button size="icon" variant="ghost" title={t('New folder')} aria-label={t('New folder')} disabled={busy} onClick={() => setFolderDialog('new')}><FolderPlus /></Button></div>
         {([{ id: 'all', name: t('All notes'), icon: NotebookPen }, { id: 'inbox', name: t('Inbox'), icon: Inbox }, { id: 'starred', name: t('Starred'), icon: Star }] as const).map(({ id, name, icon: Icon }) =>
           <button type="button" key={id} className={!activeView && view === id ? 'selected' : ''} aria-current={!activeView && view === id ? 'page' : undefined} onClick={() => selectView(id)}><Icon /><span>{name}</span></button>)}
@@ -212,6 +217,8 @@ export function NotesPage() {
         <div className="notes-folder-tree">{folderPaths(folders).map(({ folder, depth, path }) => <button type="button" key={folder.id} title={path} style={{ paddingLeft: `${10 + Math.min(depth, 6) * 12}px` }} className={!activeView && view === folder.id ? 'selected' : ''} aria-current={!activeView && view === folder.id ? 'page' : undefined} onClick={() => selectView(folder.id)}><Folder /><span>{folder.name}</span><small>{folder.documentCount}</small></button>)}</div>
         <button type="button" className={!activeView && view === 'trash' ? 'selected' : ''} aria-current={!activeView && view === 'trash' ? 'page' : undefined} onClick={() => selectView('trash')}><Trash2 /><span>{t('Trash')}</span></button>
       </aside>
+        <ResizeHandle width={foldersPane.width} onChange={foldersPane.setWidth} onReset={foldersPane.reset} min={foldersPane.min} max={foldersPane.max} label={t('Resize folders panel')} />
+      </div>
       <section className="notes-list" aria-label={t('Documents')}>
         <header><button className="notes-folder-toggle" type="button" aria-label={t('Toggle folders')} aria-expanded={sidebarOpen} onClick={() => setSidebarOpen(value => !value)}><Folder /></button><h2>{viewName}</h2><span>{page.total}</span>
           {activeView ? <DropdownMenu.Root><DropdownMenu.Trigger asChild><Button size="icon" variant="ghost" aria-label={t('Saved view actions')} title={t('Saved view actions')}><MoreHorizontal /></Button></DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content className="action-menu" align="end">
@@ -234,6 +241,7 @@ export function NotesPage() {
           {!loading && page.documents.length === 0 && <div className="notes-empty"><FileText /><p>{view === 'trash' ? t('Trash is empty') : query || tag ? t('No matching notes') : t('No notes here yet')}</p>{view !== 'trash' && !query && !tag && <Button size="sm" variant="outline" onClick={createNote}><FilePlus2 />{t('New note')}</Button>}</div>}
         </div>
         {page.total > page.limit && <footer className="notes-pagination"><Button size="icon" variant="ghost" aria-label={t('Previous page')} title={t('Previous page')} disabled={offset === 0 || loading} onClick={() => setOffset(value => Math.max(0, value - page.limit))}><ChevronLeft /></Button><span>{Math.floor(offset / page.limit) + 1} / {Math.ceil(page.total / page.limit)}</span><Button size="icon" variant="ghost" aria-label={t('Next page')} title={t('Next page')} disabled={offset + page.limit >= page.total || loading} onClick={() => setOffset(value => value + page.limit)}><ChevronRight /></Button></footer>}
+        <ResizeHandle width={listPane.width} onChange={listPane.setWidth} onReset={listPane.reset} min={listPane.min} max={listPane.max} label={t('Resize notes list')} />
       </section>
       <section className="notes-editor" aria-label={t('Note editor')}>
         {documentLoading ? <div className="notes-empty" role="status"><Loader2 className="animate-spin" />{t('Opening note')}</div> : document && document.id === selectedId ? <>

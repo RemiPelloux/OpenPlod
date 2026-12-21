@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -7,6 +7,9 @@ import { Archive, ArrowUp, ChevronDown, Download, FileAudio, Loader2, MessageSqu
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { ResizeHandle } from '@/components/ResizeHandle'
+import { AiCitations } from '@/components/AiCitations'
+import { useResizableWidth } from '@/hooks/useResizableWidth'
 import { api, type TranscriptDocument } from '@/lib/api'
 import { aiRequest, askRecordings, conversationExport, type AiAnswer, type AiConversation, type AiConversationContext } from '@/lib/recording-ai'
 import { exportDocument } from '@/lib/document-export'
@@ -16,7 +19,9 @@ import { formatDuration } from '@/lib/utils'
 import './ai.css'
 import '@/components/knowledge.css'
 import { aiSettingsApi } from '@/lib/ai-settings'
+import { sourceTime } from '@/lib/ai-sources'
 import { formatDate, t, tn } from '@/i18n'
+import { useAiConsent } from '@/lib/ai-consent'
 
 const stageLabel = (stage: string) => ({ context: t('Reading selected transcripts'), retrieval: t('Searching your recordings'), mistral: t('{provider} is answering', { provider: 'Mistral' }), openai: t('{provider} is answering', { provider: 'OpenAI' }), anthropic: t('{provider} is answering', { provider: 'Anthropic' }), ollama: t('Ollama is answering locally'), citations: t('Checking source citations'), saved: t('Saving answer') } as Record<string, string>)[stage] || stage
 const prompts = () => [
@@ -24,7 +29,6 @@ const prompts = () => [
   { label: t('Action items'), prompt: t('Extract action items and owners from the selected recordings.'), icon: ListChecks },
   { label: t('Decisions'), prompt: t('What decisions were made in these recordings?'), icon: Check },
 ]
-const sourceTime = (start: number | null, end?: number | null) => start === null ? '' : `${formatDuration(start)}${end !== null && end !== undefined && end > start ? `–${formatDuration(end)}` : ''}`
 
 export function AiPage() {
   const [params] = useSearchParams()
@@ -34,7 +38,8 @@ export function AiPage() {
   const [conversations, setConversations] = useState<AiConversation[]>([])
   const [answers, setAnswers] = useState<AiAnswer[]>([])
   const [question, setQuestion] = useState(() => (params.get('question') || '').slice(0, 4000))
-  const [consent, setConsent] = useState(false)
+  const [consent, setConsent] = useAiConsent()
+  const contextPane = useResizableWidth('ai-context', 270, 200, 560)
   const [provider, setProvider] = useState('')
   const [analysisProvider, setAnalysisProvider] = useState('')
   useEffect(() => { let active = true; aiSettingsApi.get().then(value => { if (active) { setProvider(value.chatProvider); setAnalysisProvider(value.analysisProvider) } }).catch(() => {}); return () => { active = false } }, [])
@@ -96,12 +101,13 @@ export function AiPage() {
   }
   useEffect(() => { if (answers.length || stage) end.current?.scrollIntoView({ block: 'nearest' }) }, [answers, stage])
   const fresh = () => { request.current++; active.current?.abort(); active.current = null; setStage(''); setOpening(false); setConversationId(crypto.randomUUID()); setAnswers([]); setError(''); setPinned([]); setContextNote(''); setSavedNote(''); setContextError('') }
-  const send = async () => {
-    if (active.current || opening || loading || !question.trim() || !consent) return
+  const send = async (overrideQuestion?: string) => {
+    const text = (overrideQuestion ?? question).trim()
+    if (active.current || opening || loading || !text || !consent) return
     const controller = new AbortController(); active.current = controller; const ticket = ++request.current
     setError(''); setStage(selected.length ? 'context' : 'retrieval')
     try {
-      const answer = await askRecordings({ id: crypto.randomUUID(), conversationId, question, recordingIds: selected, consent: true, expectedProvider: provider }, value => { if (ticket === request.current) setStage(value) }, controller.signal)
+      const answer = await askRecordings({ id: crypto.randomUUID(), conversationId, question: text, recordingIds: selected, consent: true, expectedProvider: provider }, value => { if (ticket === request.current) setStage(value) }, controller.signal)
       if (ticket !== request.current) return
       setAnswers(rows => [...rows, answer]); setQuestion('')
       setHistoryRefresh(value => value + 1)
@@ -142,7 +148,7 @@ export function AiPage() {
       : pinned.length ? t('Allow transcript passages found across your recordings and pinned recordings to be sent to {provider}.', { provider: provider || t('the configured provider') }) : t('Allow transcript passages found across your recordings to be sent to {provider}.', { provider: provider || t('the configured provider') })
   return <div className={`ai-page ${panelOpen ? 'panel-open' : ''}`}>
     <header className="ai-heading"><div><h1>{t('AI Chat')}</h1><span className="capitalize">{provider || t('Provider unavailable')}</span></div><div className="ai-heading-actions"><IconButton label={t('Toggle sources and history')} aria-expanded={panelOpen} aria-controls="ai-context-panel" onClick={() => setPanelOpen(v => !v)}><ListTree /></IconButton><Button variant="outline" size="sm" onClick={() => { fresh(); setQuestion(''); composer.current?.focus() }}><Plus />{t('New conversation')}</Button></div></header>
-    <div className="ai-workspace">
+    <div className="ai-workspace" style={{ '--ai-context-width': `${contextPane.width}px` } as CSSProperties}>
       <aside id="ai-context-panel" className="ai-context" aria-label={t('Recording context')}>
         <div className="ai-panel-toolbar"><ToggleGroup type="single" value={panel} onValueChange={v => { if (v) setPanel(v) }} aria-label={t('Chat sidebar')}><ToggleGroupItem value="sources"><FileAudio />{t('Sources')}</ToggleGroupItem><ToggleGroupItem value="history"><History />{t('History')}</ToggleGroupItem><ToggleGroupItem value="topics"><Sparkles />{t('Topics')}</ToggleGroupItem></ToggleGroup></div>
         {panel === 'sources' ? <>
@@ -179,16 +185,17 @@ export function AiPage() {
           </div>)}
         {!conversations.length && !historyError && <p className="ai-empty-copy">{showArchived ? t('No archived conversations.') : t('No saved conversations.')}</p>}</div>
         : <TopicsPanel provider={analysisProvider} />}
+        <ResizeHandle width={contextPane.width} onChange={contextPane.setWidth} onReset={contextPane.reset} min={contextPane.min} max={contextPane.max} label={t('Resize panel')} />
       </aside>
       <section className="ai-conversation" aria-label={t('Conversation')}>
         <div className="ai-messages">
           {opening && <div className="ai-progress" role="status"><Loader2 className="animate-spin" />{t('Opening conversation')}</div>}
-          {!answers.length && !stage && !opening && <div className="ai-empty"><MessageSquare /><h2>{selected.length ? t('What would you like to know?') : t('Ask across all your recordings')}</h2><button className="ai-source-shortcut" onClick={() => { setPanel('sources'); setPanelOpen(true) }}><FileAudio />{selected.length ? tn(selected.length, '{count} source selected', '{count} sources selected') : t('Or choose transcript sources')}<ChevronDown /></button>{selected.length > 0 && <div className="ai-prompts">{prompts().map(({ label, prompt, icon: Icon }) => <button key={label} onClick={() => { setQuestion(prompt); composer.current?.focus() }}><Icon />{label}</button>)}</div>}</div>}
+          {!answers.length && !stage && !opening && <div className="ai-empty"><MessageSquare /><h2>{selected.length ? t('What would you like to know?') : t('Ask across all your recordings')}</h2><button className="ai-source-shortcut" onClick={() => { setPanel('sources'); setPanelOpen(true) }}><FileAudio />{selected.length ? tn(selected.length, '{count} source selected', '{count} sources selected') : t('Or choose transcript sources')}<ChevronDown /></button>{selected.length > 0 && <div className="ai-prompts">{prompts().map(({ label, prompt, icon: Icon }) => <button key={label} onClick={() => { if (consent && provider && !loading) { void send(prompt) } else { setQuestion(prompt); composer.current?.focus() } }}><Icon />{label}</button>)}</div>}</div>}
           {answers.map((answer, index) => <article key={answer.id} className="ai-answer">
             <h2>{answer.question}</h2>
             <div className="markdown-document"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ img: () => null, a: ({ children }) => <span>{children}</span> }}>{answer.answer}</ReactMarkdown></div>
             {answer.retrieval && answer.retrieval.usedRecordingIds.length > 0 && <div className="knowledge-used" aria-label={t('Recordings used')}><span>{answer.retrieval.mode === 'retrieved' ? t('Found in:') : t('Used:')}</span>{answer.retrieval.usedRecordingIds.map(id => { const first = answer.citations.map(c => answer.sources.find(s => s.id === c.sourceId)).find(s => s?.recordingId === id); return <Link key={id} to={recordingLink(id, first?.start, first?.versionId)}><FileAudio />{recordingTitle(id, answer)}</Link> })}{answer.retrieval.sentRecordingIds.length > answer.retrieval.usedRecordingIds.length && <small>{tn(answer.retrieval.sentRecordingIds.length - answer.retrieval.usedRecordingIds.length, '{count} more searched but not cited', '{count} more searched but not cited')}</small>}</div>}
-            {answer.citations.length > 0 && <details className="ai-citations"><summary>{tn(answer.citations.length, '{count} source reference', '{count} source references')}</summary>{answer.citations.map((citation, i) => { const source = answer.sources.find(s => s.id === citation.sourceId)!; return <div key={`${source.id}-${i}`}><Link to={recordingLink(source.recordingId, source.start, source.versionId)}><FileAudio />[{source.id}] {source.title}{source.start === null ? '' : ` / ${sourceTime(source.start, source.end)}`}</Link><blockquote>{citation.quote}</blockquote><small>{source.origin === 'edited' ? t('edited transcript') : source.origin === 'generated' ? t('generated transcript') : t('{origin} transcript', { origin: source.origin })}{source.via === 'retrieved' ? ` / ${t('found by {method}', { method: (source.matchedBy ?? []).join(' + ') || t('search') })}` : source.via === 'pinned' ? ` / ${t('pinned')}` : ''}{source.versionId ? ` / ${t('version {id}', { id: source.versionId.slice(0, 8) })}` : ''}</small></div> })}</details>}
+            <AiCitations answer={answer} />
             {answer.followUps && answer.followUps.length > 0 && index === answers.length - 1 && !stage && <div className="knowledge-chips" aria-label={t('Suggested follow-up questions')}>{answer.followUps.map(text => <button key={text} type="button" onClick={() => applyFollowUp(text)}>{text}</button>)}</div>}
             <footer><span>{answer.model}</span><details><summary>{t('Activity')}</summary>{answer.trace.map(step => <p key={step.stage}>{stageLabel(step.stage)}</p>)}</details><div className="ai-answer-tools"><IconButton label={copied === answer.id ? t('Answer copied') : t('Copy answer')} onClick={() => void copyAnswer(answer)}>{copied === answer.id ? <Check /> : <Copy />}</IconButton><IconButton label={t('Export answer as Markdown')} onClick={() => void exportAnswer(answer)}><Download /></IconButton></div></footer>
           </article>)}
@@ -215,7 +222,7 @@ function TopicsPanel({ provider }: { provider: string }) {
   const [days, setDays] = useState(30)
   const [topics, setTopics] = useState<TopicCandidate[] | null>(null)
   const [count, setCount] = useState(0)
-  const [consent, setConsent] = useState(false)
+  const [consent, setConsent] = useAiConsent()
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [summary, setSummary] = useState<TopicSummary | null>(null)
