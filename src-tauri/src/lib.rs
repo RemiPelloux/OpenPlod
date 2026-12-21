@@ -50,7 +50,13 @@ fn open_external_url(url: String) -> Result<(), String> {
   let status = std::process::Command::new("xdg-open").arg(&url).spawn();
   #[cfg(target_os = "windows")]
   let status = std::process::Command::new("cmd").args(["/C", "start", "", &url]).spawn();
-  status.map(|_| ()).map_err(|e| format!("Failed to open URL: {e}"))
+  let mut child = status.map_err(|e| format!("Failed to open URL: {e}"))?;
+  // The opener exits right away. Without a wait() its process-table entry
+  // stays as a zombie until the app quits, one per opened link.
+  std::thread::spawn(move || {
+    let _ = child.wait();
+  });
+  Ok(())
 }
 
 #[cfg(desktop)]
