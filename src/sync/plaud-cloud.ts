@@ -16,10 +16,11 @@
  * own user agent.
  */
 
-import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, rmSync } from 'node:fs';
 import { once } from 'node:events';
 import { dirname, join } from 'node:path';
 import { identityDirectory } from './plaud-provision';
+import type { PlaudV4Session } from './plaud-cloud-v4';
 
 export const PLAUD_CLOUD_BASE = 'https://api.plaud.ai';
 export const PLAUD_USER_AGENT = 'OpenPlod';
@@ -32,6 +33,8 @@ const TRANSCRIPT_PATH = '/ai/transsumm';
 // `/file/*` reports success as 0; `/ai/*` reports it as 1.
 const STATUS_OK = 0;
 const STATUS_REGION_MISMATCH = -302;
+// The account was moved to Plaud 4.0; see plaud-cloud-v4.ts.
+const STATUS_MIGRATED = -1800907;
 const FILE_LIST_SUCCESS = [STATUS_OK] as const;
 // `/ai/transsumm` reports a finished transcript as 1, and a short note as -111.
 const TRANSCRIPT_SUCCESS = [1, -111] as const;
@@ -78,6 +81,8 @@ export interface PlaudCloudRecording {
   hasTranscript: boolean;
   hasSummary: boolean;
   originalReady: boolean;
+  /** Audio file extension. The older API only serves Ogg and leaves this out. */
+  extension?: string;
 }
 
 /** One diarized line. Times are seconds and speakers count from zero, as the library stores them. */
@@ -183,6 +188,8 @@ function describeStatus(payload: Record<string, unknown>): string {
       return 'Plaud rejected the sign-in token. Sign in to web.plaud.ai again and paste a fresh token.';
     case -302:
       return 'Plaud could not match this account to a server. Sign in again and paste a fresh token.';
+    case STATUS_MIGRATED:
+      return 'This account uses Plaud 4.0. Open “Where do I find this token?” and use the bookmark for Plaud 4.0.';
     case -401:
       return 'This Plaud sign-in token has expired. Sign in again and paste a fresh token.';
     default:
@@ -199,7 +206,7 @@ export interface PlaudCloudClientOptions {
 export class PlaudCloudClient {
   private readonly token: string;
   private readonly baseUrl: string;
-  private readonly fetcher: typeof fetch;
+  protected readonly fetcher: typeof fetch;
   private domain: string | null = null;
 
   constructor(options: PlaudCloudClientOptions) {
@@ -273,7 +280,7 @@ export class PlaudCloudClient {
   }
 
   /** Every recording on the account, oldest first. */
-  async listRecordings(options: { includeTrash?: boolean } = {}): Promise<PlaudCloudRecording[]> {
+  async listRecordings(options: { includeTrash?: boolean; ids?: readonly string[] } = {}): Promise<PlaudCloudRecording[]> {
     const includeTrash = options.includeTrash !== false;
     const payload = await this.call(
       `${FILE_LIST_PATH}?skip=0&limit=500&is_trash=2&sort_by=start_time&is_desc=false`,
@@ -283,7 +290,13 @@ export class PlaudCloudClient {
     return entries
       .map(entry => toCloudRecording(entry as Record<string, unknown>))
       .filter((recording): recording is PlaudCloudRecording => recording !== null)
-      .filter(recording => includeTrash || !recording.isTrash);
+      .filter(recording => includeTrash || !recording.isTrash)
+      .filter(recording => !options.ids || options.ids.includes(recording.id));
+  }
+
+  /** Identifiers of everything outside the Trash, for a cheap check for new recordings. */
+  async listRecordingIds(): Promise<string[]> {
+    return (await this.listRecordings({ includeTrash: false })).map(recording => recording.id);
   }
 
   /** A short-lived signed URL for the recording's audio. */
@@ -395,7 +408,7 @@ function toTimestampMs(value: unknown, fallback: number): number {
   return parsed !== null && parsed >= 0 ? parsed : fallback;
 }
 
-function toTranscript(payload: Record<string, unknown>): PlaudTranscript {
+export function toTranscript(payload: Record<string, unknown>): PlaudTranscript {
   const rawSegments = Array.isArray(payload.data_result) ? payload.data_result : [];
   const segments = rawSegments.flatMap<PlaudTranscriptSegment>(entry => {
     if (!entry || typeof entry !== 'object') return [];
@@ -460,32 +473,51 @@ function toCloudRecording(entry: Record<string, unknown>): PlaudCloudRecording |
 interface StoredCloudToken {
   token: string;
   linkedAt: string;
+  /** Present for Plaud 4.0 accounts. */
+  v4?: Omit<PlaudV4Session, 'token'>;
+}
+
+function readStored(): StoredCloudToken | null {
+  const path = cloudTokenPath();
+  if (!existsSync(path)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(path, 'utf8')) as StoredCloudToken;
+    if (typeof parsed.token !== 'string') return null;
+    parseWorkspaceToken(parsed.token);
+    return parsed;
+  } catch {
+    return null;
+  }
 }
 
 /** The linked account token, or null when this computer has not signed in. */
 export async function readStoredCloudToken(): Promise<string | null> {
-  const path = cloudTokenPath();
-  if (!existsSync(path)) return null;
-  try {
-    const parsed = JSON.parse(readFileSync(path, 'utf8')) as Partial<StoredCloudToken>;
-    if (typeof parsed.token !== 'string') return null;
-    parseWorkspaceToken(parsed.token);
-    return parsed.token;
-  } catch {
-    return null;
-  }
+  return readStored()?.token ?? null;
+}
+
+/** The linked Plaud 4.0 sign-in, or null for an older account or none at all. */
+export function readStoredV4Session(): PlaudV4Session | null {
+  const stored = readStored();
+  return stored?.v4 ? { ...stored.v4, token: stored.token } : null;
 }
 
 /**
  * Stores the token for later syncs. The token is a full-account credential, so
  * the file is private to the current user.
  */
-export async function writeStoredCloudToken(token: string): Promise<string> {
+export async function writeStoredCloudToken(token: string, v4?: PlaudV4Session): Promise<string> {
   const workspace = parseWorkspaceToken(token);
   const path = cloudTokenPath();
   mkdirSync(dirname(path), { recursive: true });
-  const record: StoredCloudToken = { token: workspace.token, linkedAt: new Date().toISOString() };
-  writeFileSync(path, JSON.stringify(record, null, 2), { mode: 0o600 });
+  const record: StoredCloudToken = {
+    token: workspace.token,
+    linkedAt: new Date().toISOString(),
+    ...(v4 ? { v4: { workspaceId: v4.workspaceId, refreshToken: v4.refreshToken, host: v4.host } } : {}),
+  };
+  // Renamed into place: a renewed 4.0 sign-in cannot be fetched twice, so a half-written file would lose the account.
+  const staged = `${path}.${process.pid}.tmp`;
+  writeFileSync(staged, JSON.stringify(record, null, 2), { mode: 0o600 });
+  renameSync(staged, path);
   return path;
 }
 

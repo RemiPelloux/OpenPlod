@@ -920,6 +920,8 @@ Cleanup, translation, custom actions, and structure extraction use the summaries
 | GET | `/api/search?q=` | Legacy transcript search (2+ characters). Prefer `/api/v1/search` |
 | GET | `/api/transcripts?offset=&source=` | Active recordings with a transcript, 30 per page, with a 200-character excerpt |
 | GET/POST/PATCH | `/api/jobs[...]` | Legacy job controls; see [Processing Jobs](#processing-jobs) |
+| GET | `/api/plaud/cloud/auto-import` | Automatic cloud import: `{ enabled, running, lastChecked, lastAdded, error }` |
+| PATCH | `/api/plaud/cloud/auto-import` | Body `{ "enabled": true }`. Needs a linked Plaud account; checks every 15 minutes while the service runs |
 | `*` | `/api/plaud/*` | Plaud device (Bluetooth), cloud import, identity, authorization, environment, and folder import routes used by the app. Device authorization approval and listing are accepted only from this computer (loopback); request bodies are limited to 16 KB. See [README.md](../README.md) |
 
 Plaud extraction and recording ownership are not routed through the organizer. See [README.md](../README.md) for hardware and privacy limitations.

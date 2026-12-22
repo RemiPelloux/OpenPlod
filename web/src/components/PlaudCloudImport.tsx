@@ -1,9 +1,11 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
+import * as Switch from '@radix-ui/react-switch'
 import { Check, CheckCircle2, CloudUpload, Download, FileAudio, FileText, Link2, Loader2, RefreshCw, Sparkles, Trash2, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
-import { api, type PlaudCloudImportJob, type PlaudCloudStatus } from '@/lib/api'
+import { api, type PlaudCloudAutoImport, type PlaudCloudImportJob, type PlaudCloudStatus } from '@/lib/api'
+import { PLAUD_BOOKMARK } from '@/lib/plaud-bookmark'
 import { formatDate, t, tn } from '@/i18n'
 import './plaud-cloud-import.css'
 
@@ -25,6 +27,8 @@ export function PlaudCloudImport() {
   const [selected, setSelected] = useState<string[]>([])
   const [includeTrash, setIncludeTrash] = useState(false)
   const [job, setJob] = useState<PlaudCloudImportJob | null>(null)
+  const [auto, setAuto] = useState<PlaudCloudAutoImport | null>(null)
+  const [copied, setCopied] = useState(false)
   const mounted = useRef(true)
   const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -47,6 +51,39 @@ export function PlaudCloudImport() {
       if (pollTimer.current) clearTimeout(pollTimer.current)
     }
   }, [load])
+
+  const linked = status?.linked ?? false
+  const lastChecked = useRef<string | null>(null)
+  useEffect(() => {
+    if (!linked) return
+    let stopped = false
+    const check = async () => {
+      try {
+        const next = await api.getPlaudCloudAutoImport()
+        if (stopped) return
+        setAuto(next)
+        // New recordings arrived in the background: refresh this list and the library.
+        if (next.lastAdded > 0 && next.lastChecked !== lastChecked.current) {
+          if (lastChecked.current !== null) { window.dispatchEvent(new CustomEvent('plaud:sync-complete')); void load() }
+        }
+        lastChecked.current = next.lastChecked ?? ''
+      } catch { /* the next check tries again */ }
+    }
+    void check()
+    const timer = setInterval(() => void check(), 10000)
+    return () => { stopped = true; clearInterval(timer) }
+  }, [linked, load])
+
+  const toggleAuto = async (enabled: boolean) => {
+    setBusy(true); setError('')
+    try { setAuto(await api.setPlaudCloudAutoImport(enabled)) } catch (failure) {
+      setError(failure instanceof Error ? failure.message : t('Could not change automatic import.'))
+    } finally { setBusy(false) }
+  }
+
+  const copyBookmark = async () => {
+    try { await navigator.clipboard.writeText(PLAUD_BOOKMARK); setCopied(true) } catch { setError(t('Clipboard unavailable. Select the bookmark text and copy it.')) }
+  }
 
   const stopPolling = () => {
     if (pollTimer.current) { clearTimeout(pollTimer.current); pollTimer.current = null }
@@ -119,7 +156,6 @@ export function PlaudCloudImport() {
     return <section className="device-section plaud-cloud" aria-label={t('Plaud cloud import')}><div className="device-section-heading"><CloudUpload /><h2>{t('Import from Plaud cloud')}</h2></div><p className="device-muted"><Loader2 className="animate-spin inline size-4 mr-2" />{t('Checking the Plaud cloud…')}</p></section>
   }
 
-  const linked = status?.linked ?? false
   const recordings = status?.recordings ?? []
   const available = recordings.filter(recording => !recording.imported && (!recording.isTrash || includeTrash))
   const running = job?.state === 'running'
@@ -152,6 +188,11 @@ export function PlaudCloudImport() {
           entry: <code>…:workspaceList</code>,
           alternative: <code>tokenstr</code>,
         })}</p>
+        <p>{rich(t('Plaud 4.0 accounts: add a bookmark to your browser with this text as its address. Open {site}, sign in, click the bookmark, then paste here. The copied text gives full access to your Plaud account, so do not share it.'), {
+          site: <a href="https://web.plaud.ai" target="_blank" rel="noreferrer">web.plaud.ai</a>,
+        })}</p>
+        <textarea className="plaud-cloud-bookmark" readOnly rows={3} value={PLAUD_BOOKMARK} aria-label={t('Bookmark address')} onFocus={event => event.target.select()} />
+        <Button variant="outline" size="sm" onClick={() => void copyBookmark()}>{copied ? t('Copied') : t('Copy bookmark address')}</Button>
       </details>
     </> : <>
       {status?.account && <div className="plaud-cloud-account">
@@ -162,6 +203,12 @@ export function PlaudCloudImport() {
       {status && <p className="device-muted">{status.totals.trashCount
         ? tn(status.totals.count, '{count} recording / {size} — {imported} already in the vault, {trash} in Trash.', '{count} recordings / {size} — {imported} already in the vault, {trash} in Trash.', { size: bytes(status.totals.bytes), imported: status.totals.importedCount, trash: status.totals.trashCount })
         : tn(status.totals.count, '{count} recording / {size} — {imported} already in the vault.', '{count} recordings / {size} — {imported} already in the vault.', { size: bytes(status.totals.bytes), imported: status.totals.importedCount })}</p>}
+
+      <label className="plaud-preference-row"><RefreshCw /><span><strong>{t('Fetch new recordings automatically')}</strong><small>{t('Checks your Plaud account every 15 minutes while OpenPlod is running')}</small></span>
+        <Switch.Root className="plaud-switch" aria-label={t('Fetch new recordings automatically')} checked={auto?.enabled ?? false} disabled={busy || !auto} onCheckedChange={enabled => void toggleAuto(enabled)}><Switch.Thumb /></Switch.Root>
+      </label>
+      {auto?.enabled && (auto.running || auto.lastChecked) && <p className="device-muted" role="status">{auto.running ? t('Checking the Plaud cloud…') : t('Last checked {time}', { time: formatDate(auto.lastChecked!, { timeStyle: 'medium' }) })}</p>}
+      {auto?.enabled && auto.error && <p className="device-error" role="alert">{auto.error}</p>}
 
       {running && job && <div className="plaud-cloud-progress" role="status">
         <div className="plaud-cloud-progress-head"><span><Loader2 className="animate-spin" />{t('Importing {completed} / {total}', { completed: job.completed, total: job.total })}{job.current ? ` — ${job.current}` : ''}</span><small>{job.totalBytes ? `${Math.round(job.receivedBytes / job.totalBytes * 100)}%` : ''}</small></div>

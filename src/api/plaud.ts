@@ -20,8 +20,10 @@ import { isBluetoothIdentifier } from '../sync/plaud-bridge';
 import { detectPlaudEnvironment, type PlaudEnvironment } from '../sync/plaud-environment';
 import {
   PlaudCloudClient, PlaudCloudError, clearStoredCloudToken, parseWorkspaceToken, readStoredCloudToken,
-  writeStoredCloudToken, type PlaudCloudRecording,
+  readStoredV4Session, writeStoredCloudToken, type PlaudCloudRecording,
 } from '../sync/plaud-cloud';
+import { PlaudCloudV4Client, parseV4Session, type PlaudV4Session } from '../sync/plaud-cloud-v4';
+import { PlaudCloudAutoImport } from '../sync/plaud-cloud-auto-import';
 import {
   DEFAULT_PLAUD_DOMAIN, PLAUD_DOMAINS, PlaudIdentityProvisioner, clearStoredIdentity, deviceTypeForSerial,
   identityFilePath, isPlaudDomain, provisionWithDeveloperCredentials, readStoredIdentity, writeStoredIdentity,
@@ -124,6 +126,18 @@ interface CloudImportJob {
 let cloudImportJob: CloudImportJob | null = null;
 let cloudImportCancelled = false;
 
+/** The client that matches the linked account. A renewed 4.0 sign-in is written back to the vault. */
+function linkedClient(token: string): PlaudCloudClient {
+  const session = readStoredV4Session();
+  if (!session) return new PlaudCloudClient({ token });
+  return new PlaudCloudV4Client({ session, onRenewed: storeRenewed });
+}
+
+async function storeRenewed(next: PlaudV4Session, previous: PlaudV4Session): Promise<void> {
+  // The account may have been unlinked or linked again while the renewal was under way.
+  if (readStoredV4Session()?.refreshToken === previous.refreshToken) await writeStoredCloudToken(next.token, next);
+}
+
 /** True when the stored token's own expiry has already passed. */
 function workspaceExpired(token: string): boolean {
   try {
@@ -137,7 +151,8 @@ function workspaceExpired(token: string): boolean {
 /** A readable vault title for a cloud recording, keeping the audio extension. */
 function cloudTitle(recording: PlaudCloudRecording): string {
   const cleaned = (recording.filename || recording.id).trim().replace(/[/\\]/g, '-').slice(0, 180) || 'Plaud recording';
-  return /\.ogg$/i.test(cleaned) ? cleaned : `${cleaned}.ogg`;
+  const extension = recording.extension ?? '.ogg';
+  return cleaned.toLowerCase().endsWith(extension) ? cleaned : `${cleaned}${extension}`;
 }
 
 /** Which cloud recordings are already in the library. */
@@ -166,13 +181,16 @@ app.get('/cloud', async c => {
   const token = await readStoredCloudToken();
   if (!token) return c.json({ success: true, data: { linked: false, account: null, domain: null, recordings: [], totals: { count: 0, bytes: 0, trashCount: 0, importedCount: 0 } } });
   try {
-    const workspace = parseWorkspaceToken(token);
-    const client = new PlaudCloudClient({ token });
+    const client = linkedClient(token);
     const found = await client.listRecordings({ includeTrash: true });
+    // Listing may have renewed a 4.0 sign-in.
+    const workspace = parseWorkspaceToken(await readStoredCloudToken() ?? token);
+    const refreshToken = readStoredV4Session()?.refreshToken;
     const mapped = await importedCloudRecordings();
     return c.json({ success: true, data: {
       linked: true,
-      account: { userId: workspace.userId, workspaceId: workspace.workspaceId, region: workspace.region, expiresAt: workspace.expiresAt },
+      account: { userId: workspace.userId, workspaceId: workspace.workspaceId, region: workspace.region,
+        expiresAt: refreshToken ? parseWorkspaceToken(refreshToken).expiresAt : workspace.expiresAt },
       domain: client.resolvedDomain,
       recordings: found.map(recording => cloudSummary(recording, mapped)),
       totals: {
@@ -183,7 +201,7 @@ app.get('/cloud', async c => {
       },
     }});
   } catch (error) {
-    const expired = workspaceExpired(token);
+    const expired = !readStoredV4Session() && workspaceExpired(token);
     const message = expired ? 'This Plaud sign-in has expired. Sign in to web.plaud.ai again and paste a fresh token.'
       : error instanceof PlaudCloudError ? error.message : 'Plaud could not be reached. Check the connection and try again.';
     return c.json({ success: false, error: message }, 502);
@@ -197,11 +215,13 @@ app.post('/cloud/token', async c => {
     return c.json({ success: false, error: 'Paste the Plaud sign-in token from web.plaud.ai.' }, 400);
   }
   try {
-    const workspace = parseWorkspaceToken(body.token);
-    const client = new PlaudCloudClient({ token: workspace.token });
+    const session = parseV4Session(body.token);
+    const workspace = parseWorkspaceToken(session?.token ?? body.token);
+    const client = session ? new PlaudCloudV4Client({ session }) : new PlaudCloudClient({ token: workspace.token });
     // Listing once proves the token really works before it is stored.
     const found = await client.listRecordings({ includeTrash: true });
-    await writeStoredCloudToken(workspace.token);
+    if (client instanceof PlaudCloudV4Client) await writeStoredCloudToken(client.session.token, client.session);
+    else await writeStoredCloudToken(workspace.token);
     return c.json({ success: true, data: {
       linked: true, userId: workspace.userId, region: workspace.region, domain: client.resolvedDomain,
       expiresAt: workspace.expiresAt, count: found.length, bytes: found.reduce((sum, recording) => sum + recording.sizeBytes, 0),
@@ -214,6 +234,7 @@ app.post('/cloud/token', async c => {
 
 app.delete('/cloud/token', async c => {
   c.header('Cache-Control', 'no-store');
+  await automaticCloud.set(false);
   return c.json({ success: true, data: { removed: await clearStoredCloudToken() } });
 });
 
@@ -225,22 +246,61 @@ app.post('/cloud/import', async c => {
   if (cloudImportJob?.state === 'running') return c.json({ success: false, error: 'A Plaud cloud import is already running.' }, 409);
   const requested = Array.isArray(body.ids) ? body.ids.filter((id): id is string => typeof id === 'string') : null;
   if (requested && requested.length === 0) return c.json({ success: false, error: 'Select at least one recording to import.' }, 400);
+  const { job } = startCloudImport({
+    token, requested,
+    includeTrash: body.includeTrash === true,
+    // Plaud's own transcript and summary come along by default; a caller can opt out.
+    includeTranscripts: body.transcripts !== false,
+  });
+  return c.json({ success: true, data: { id: job.id } }, 202);
+});
+
+function startCloudImport(options: Omit<Parameters<typeof runCloudImport>[0], 'job'>): { job: CloudImportJob; done: Promise<void> } {
   const job: CloudImportJob = {
     id: crypto.randomUUID(), state: 'running', total: 0, completed: 0, totalBytes: 0, receivedBytes: 0,
     current: null, imported: [], failures: [], transcripts: 0, summaries: 0, transcriptFailures: [],
   };
   cloudImportJob = job;
   cloudImportCancelled = false;
-  void runCloudImport({
-    token, job, requested,
-    includeTrash: body.includeTrash === true,
-    // Plaud's own transcript and summary come along by default; a caller can opt out.
-    includeTranscripts: body.transcripts !== false,
-  }).catch(error => {
+  const done = runCloudImport({ ...options, job }).catch(error => {
     job.error = error instanceof Error ? error.message : 'Plaud cloud import failed';
     job.state = 'failed';
   });
-  return c.json({ success: true, data: { id: job.id } }, 202);
+  return { job, done };
+}
+
+/** Purged recordings keep a marker row, so something deleted here is not fetched again. */
+export const automaticCloud = new PlaudCloudAutoImport(sqlite, {
+  linked: async () => Boolean(await readStoredCloudToken()),
+  busy: () => cloudImportJob?.state === 'running',
+  pending: async () => {
+    const token = await readStoredCloudToken();
+    if (!token) return [];
+    const mapped = await importedCloudRecordings();
+    return (await linkedClient(token).listRecordingIds()).filter(id => !mapped.has(id));
+  },
+  import: async ids => {
+    const token = await readStoredCloudToken();
+    if (!token) return { added: 0, failed: 0 };
+    const { job, done } = startCloudImport({ token, requested: ids, includeTrash: false, includeTranscripts: true });
+    await done;
+    if (job.error) throw new Error(job.error);
+    return { added: job.imported.filter(item => item.added).length, failed: job.failures.length };
+  },
+});
+
+app.get('/cloud/auto-import', c => c.json({ success: true, data: automaticCloud.status() }));
+
+app.patch('/cloud/auto-import', async c => {
+  const body = await c.req.json().catch(() => ({})) as { enabled?: unknown };
+  if (typeof body.enabled !== 'boolean') return c.json({ success: false, error: 'Choose on or off.' }, 400);
+  try {
+    const status = await automaticCloud.set(body.enabled);
+    void automaticCloud.tick();
+    return c.json({ success: true, data: status });
+  } catch (error) {
+    return c.json({ success: false, error: error instanceof Error ? error.message : 'Could not change automatic import.' }, 400);
+  }
 });
 
 app.get('/cloud/import/:id', c => {
@@ -316,11 +376,8 @@ async function runCloudImport(params: {
   includeTranscripts: boolean;
 }): Promise<void> {
   const { job } = params;
-  const client = new PlaudCloudClient({ token: params.token });
-  const onAccount = await client.listRecordings({ includeTrash: params.includeTrash });
-  const selected = params.requested
-    ? onAccount.filter(recording => params.requested!.includes(recording.id))
-    : onAccount;
+  const client = linkedClient(params.token);
+  const selected = await client.listRecordings({ includeTrash: params.includeTrash, ids: params.requested ?? undefined });
   job.total = selected.length;
   job.totalBytes = selected.reduce((sum, recording) => sum + recording.sizeBytes, 0);
   const staging = incomingDirectory();
