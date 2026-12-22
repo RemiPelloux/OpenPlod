@@ -45,8 +45,12 @@ pub async fn plaud_sign_in(app: AppHandle, silent: bool) -> Result<String, Strin
         return Err("The Plaud sign-in window is already open.".into());
     }
     let address = format!("https://{HOST}/").parse().map_err(|_| "Invalid Plaud address.")?;
+    // A browser profile of its own: on Windows, closing a window that shares the main window's
+    // WebView2 process can leave the main window without mouse input.
+    let profile = app.path().app_local_data_dir().map_err(|_| "No folder for the Plaud sign-in.")?.join("plaud-account");
     let window = WebviewWindowBuilder::new(&app, WINDOW, WebviewUrl::External(address))
         .title("Plaud").inner_size(1000.0, 760.0).visible(!silent).focused(!silent).skip_taskbar(silent)
+        .data_directory(profile)
         // Google, Apple and SSO sign-in open in a pop-up, which is blocked by default.
         .on_new_window(|url, _| if url.scheme() == "https" || url.as_str() == "about:blank" { NewWindowResponse::Allow } else { NewWindowResponse::Deny })
         .build().map_err(|_| "Could not open the Plaud sign-in window.")?;
