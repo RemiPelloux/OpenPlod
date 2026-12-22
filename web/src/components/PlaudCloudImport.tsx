@@ -5,6 +5,7 @@ import { Check, CheckCircle2, CloudUpload, Download, FileAudio, FileText, Link2,
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { api, type PlaudCloudAutoImport, type PlaudCloudImportJob, type PlaudCloudStatus } from '@/lib/api'
+import { canSignInToPlaud, signInToPlaud } from '@/lib/plaud-account'
 import { PLAUD_BOOKMARK } from '@/lib/plaud-bookmark'
 import { formatDate, t, tn } from '@/i18n'
 import './plaud-cloud-import.css'
@@ -124,6 +125,19 @@ export function PlaudCloudImport() {
     } finally { setBusy(false) }
   }
 
+  const signIn = async () => {
+    setBusy(true); setError(''); setNotice(t('Sign in to Plaud in the window that opened. It closes by itself.'))
+    try {
+      await signInToPlaud(false)
+      setAuto(await api.setPlaudCloudAutoImport(true))
+      setNotice(t('Plaud is linked. New recordings now arrive automatically.'))
+      await load()
+    } catch (failure) {
+      setNotice('')
+      setError(failure instanceof Error ? t(failure.message) : t('Could not open the Plaud sign-in window.'))
+    } finally { setBusy(false) }
+  }
+
   const unlink = async () => {
     setBusy(true); setError(''); setNotice('')
     try {
@@ -174,6 +188,9 @@ export function PlaudCloudImport() {
 
     {!linked ? <>
       <p className="device-muted">{t('Get every recording off your Plaud account over the internet — no Bluetooth, no recorder authorization. Audio, transcripts and AI summaries come along.')}</p>
+      {canSignInToPlaud() && <div className="plaud-cloud-actions">
+        <Button disabled={busy} onClick={() => void signIn()}>{busy ? <Loader2 className="animate-spin" /> : <Link2 />}{t('Sign in to Plaud')}</Button>
+      </div>}
       <label className="plaud-cloud-field"><span>{t('Plaud sign-in token')}</span>
         <input type="password" autoComplete="off" spellCheck={false} value={token} placeholder={t('Paste workspaceToken (or tokenstr) from web.plaud.ai')} aria-label={t('Plaud sign-in token')} onChange={event => setToken(event.target.value)} />
       </label>
@@ -209,6 +226,7 @@ export function PlaudCloudImport() {
       </label>
       {auto?.enabled && (auto.running || auto.lastChecked) && <p className="device-muted" role="status">{auto.running ? t('Checking the Plaud cloud…') : t('Last checked {time}', { time: formatDate(auto.lastChecked!, { timeStyle: 'medium' }) })}</p>}
       {auto?.enabled && auto.error && <p className="device-error" role="alert">{auto.error}</p>}
+      {auto?.needsSignIn && canSignInToPlaud() && <Button variant="outline" size="sm" disabled={busy} onClick={() => void signIn()}><Link2 />{t('Sign in to Plaud')}</Button>}
 
       {running && job && <div className="plaud-cloud-progress" role="status">
         <div className="plaud-cloud-progress-head"><span><Loader2 className="animate-spin" />{t('Importing {completed} / {total}', { completed: job.completed, total: job.total })}{job.current ? ` — ${job.current}` : ''}</span><small>{job.totalBytes ? `${Math.round(job.receivedBytes / job.totalBytes * 100)}%` : ''}</small></div>

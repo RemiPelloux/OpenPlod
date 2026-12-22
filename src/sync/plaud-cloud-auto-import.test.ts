@@ -1,5 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
+import { PlaudCloudError } from './plaud-cloud';
 import { CLOUD_CHECK_INTERVAL_MS, PlaudCloudAutoImport } from './plaud-cloud-auto-import';
 
 let db: Database;
@@ -51,4 +52,28 @@ test('stays offline in local-only mode', async () => {
   expect(checks).toBe(0); expect(auto.status().error).toMatch(/Local-only/);
   setPrivacy('selected-providers'); await auto.tick();
   expect(checks).toBe(1); expect(auto.status().error).toBeNull();
+});
+
+test('fetches audio that is already in the vault only once', async () => {
+  const imports: string[][] = [];
+  const auto = new PlaudCloudAutoImport(db, {
+    linked: async () => true, busy: () => false,
+    pending: async () => ['known', 'new'],
+    import: async ids => { imports.push(ids); return { added: 0, failed: 0, duplicates: ['known'] }; },
+  });
+  await auto.set(true); await auto.tick(); later(); await auto.tick();
+  expect(imports).toEqual([['known', 'new'], ['new']]);
+});
+
+test('asks for a new sign-in only when Plaud ended it, and checks again after linking', async () => {
+  let failure: Error | null = new PlaudCloudError('ended', 'expired'), checks = 0;
+  const auto = new PlaudCloudAutoImport(db, {
+    linked: async () => true, busy: () => false,
+    pending: async () => { checks++; if (failure) throw failure; return []; },
+    import: async () => ({ added: 0, failed: 0 }),
+  });
+  await auto.set(true); await auto.tick(); expect(auto.status().needsSignIn).toBe(true);
+  auto.reset(); failure = new Error('offline'); await auto.tick(); expect(auto.status().needsSignIn).toBe(false);
+  auto.reset(); failure = null; await auto.tick();
+  expect(checks).toBe(3); expect(auto.status()).toMatchObject({ error: null, needsSignIn: false });
 });

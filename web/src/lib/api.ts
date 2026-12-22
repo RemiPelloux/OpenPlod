@@ -413,6 +413,8 @@ export interface PlaudCloudAutoImport {
   lastChecked: string | null
   lastAdded: number
   error: string | null
+  /** Plaud ended the sign-in and it could not be renewed. */
+  needsSignIn: boolean
 }
 
 export interface PlaudCloudImportJob {

@@ -222,6 +222,8 @@ app.post('/cloud/token', async c => {
     const found = await client.listRecordings({ includeTrash: true });
     if (client instanceof PlaudCloudV4Client) await writeStoredCloudToken(client.session.token, client.session);
     else await writeStoredCloudToken(workspace.token);
+    automaticCloud.reset();
+    void automaticCloud.tick();
     return c.json({ success: true, data: {
       linked: true, userId: workspace.userId, region: workspace.region, domain: client.resolvedDomain,
       expiresAt: workspace.expiresAt, count: found.length, bytes: found.reduce((sum, recording) => sum + recording.sizeBytes, 0),
@@ -282,10 +284,11 @@ export const automaticCloud = new PlaudCloudAutoImport(sqlite, {
   import: async ids => {
     const token = await readStoredCloudToken();
     if (!token) return { added: 0, failed: 0 };
-    const { job, done } = startCloudImport({ token, requested: ids, includeTrash: false, includeTranscripts: true });
+    const { job, done } = startCloudImport({ token, requested: ids, includeTrash: false, includeTranscripts: true, onlyNew: true });
     await done;
     if (job.error) throw new Error(job.error);
-    return { added: job.imported.filter(item => item.added).length, failed: job.failures.length };
+    return { added: job.imported.filter(item => item.added).length, failed: job.failures.length,
+      duplicates: job.imported.filter(item => !item.added).map(item => item.sourceId) };
   },
 });
 
@@ -374,6 +377,8 @@ async function runCloudImport(params: {
   requested: string[] | null;
   includeTrash: boolean;
   includeTranscripts: boolean;
+  /** Leave recordings that were already in the vault untouched. */
+  onlyNew?: boolean;
 }): Promise<void> {
   const { job } = params;
   const client = linkedClient(params.token);
@@ -408,7 +413,7 @@ async function runCloudImport(params: {
           recordedAt: recording.recordedAt,
         },
       });
-      const transcribed = params.includeTranscripts && !recording.isTrash
+      const transcribed = params.includeTranscripts && !recording.isTrash && (result.added || !params.onlyNew)
         ? await storeCloudTranscript({ client, recording, recordingId: result.recording.id, job })
         : false;
       job.imported.push({
