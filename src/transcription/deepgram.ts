@@ -3,6 +3,7 @@
  */
 
 import { readFile } from 'node:fs/promises';
+import { withoutPlaudStream } from './plaud-ogg';
 import type { TranscriptionEngine, TranscriptionResult, TranscriptionOptions, TranscriptSegment } from './types.js';
 
 export class DeepgramEngine implements TranscriptionEngine {
@@ -30,7 +31,7 @@ export class DeepgramEngine implements TranscriptionEngine {
   }
 
   async transcribeFile(filePath: string, options?: TranscriptionOptions): Promise<TranscriptionResult> {
-    const buffer = await readFile(filePath);
+    const buffer = withoutPlaudStream(await readFile(filePath));
     return this.transcribeBuffer(buffer, Bun.file(filePath).type || 'application/octet-stream', options);
   }
 
@@ -46,7 +47,7 @@ export class DeepgramEngine implements TranscriptionEngine {
       signal.throwIfAborted(); options?.onCheckpoint?.({ phase: 'submitting' });
       const response = await fetch(`https://api.deepgram.com/v1/listen?${query}`, { method: 'POST', redirect: 'error', headers: { Authorization: `Token ${this.apiKey}`, 'Content-Type': mimetype }, body: new Uint8Array(buffer), signal });
       if (!response.ok) return this.fail(`Deepgram request failed (HTTP ${response.status}).`);
-      const result = this.parseResult(await response.json()); signal.throwIfAborted(); return result;
+      const result = this.parseResult(await response.json(), query.get('model')!); signal.throwIfAborted(); return result;
     } catch {
       return this.fail(signal.aborted ? 'Deepgram request cancelled or timed out.' : 'Deepgram returned an invalid response or could not be reached.');
     }
@@ -69,7 +70,7 @@ export class DeepgramEngine implements TranscriptionEngine {
 
       const response = await client.listen.prerecorded.transcribeUrl({ url: audioUrl }, dgOptions);
       if (!response.result) return this.fail('No result from Deepgram');
-      return this.parseResult(response.result);
+      return this.parseResult(response.result, dgOptions.model);
     } catch (error: any) {
       return this.fail('Deepgram could not transcribe this URL.');
     }
@@ -79,7 +80,7 @@ export class DeepgramEngine implements TranscriptionEngine {
     return { success: false, engine: this.name, fullText: '', segments: [], wordCount: 0, speakerCount: 0, confidence: 0, duration: 0, error };
   }
 
-  private parseResult(result: any): TranscriptionResult {
+  private parseResult(result: any, model: string): TranscriptionResult {
     const channel = result.results?.channels?.[0];
     const alternative = channel?.alternatives?.[0];
     if (!alternative) return this.fail('No transcription in result');
@@ -131,7 +132,7 @@ export class DeepgramEngine implements TranscriptionEngine {
       speakerCount: speakers.size || null,
       confidence: avgConfidence,
       duration: result.metadata?.duration || 0,
-      metadata: { model: 'nova-2', language: channel.detected_language ?? null, usage: null },
+      metadata: { model, language: channel.detected_language ?? null, usage: null },
     };
   }
 }
