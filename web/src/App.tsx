@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { Layout } from '@/components/Layout'
 import { Loader2 } from "@/components/icons"
 import { RuntimeGate } from '@/components/RuntimeGate'
+import { PlaudAccountKeeper } from '@/components/PlaudAccountKeeper'
 import { SharedAudioRouter } from '@/components/SharedAudioRouter'
 import { t, useLocale } from '@/i18n'
 
@@ -35,6 +36,7 @@ export default function App() {
     <RuntimeGate>
       <BrowserRouter key={locale} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <SharedAudioRouter />
+        <PlaudAccountKeeper />
         <Suspense fallback={<PageFallback />}>
           <Routes>
             <Route element={<Layout />}>

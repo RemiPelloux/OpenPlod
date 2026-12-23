@@ -407,6 +407,16 @@ export interface PlaudCloudStatus {
   totals: { count: number; bytes: number; trashCount: number; importedCount: number }
 }
 
+export interface PlaudCloudAutoImport {
+  enabled: boolean
+  running: boolean
+  lastChecked: string | null
+  lastAdded: number
+  error: string | null
+  /** Plaud ended the sign-in and it could not be renewed. */
+  needsSignIn: boolean
+}
+
 export interface PlaudCloudImportJob {
   id: string
   state: 'running' | 'complete' | 'failed' | 'cancelled'
@@ -906,6 +916,16 @@ export const api = {
 
   unlinkPlaudCloud: async (): Promise<{ removed: boolean }> => {
     const res = await fetchJSON<ApiEnvelope<{ removed: boolean }>>('/plaud/cloud/token', { method: 'DELETE', signal: AbortSignal.timeout(20000) })
+    return res.data
+  },
+
+  getPlaudCloudAutoImport: async (): Promise<PlaudCloudAutoImport> => {
+    const res = await fetchJSON<ApiEnvelope<PlaudCloudAutoImport>>('/plaud/cloud/auto-import', { signal: AbortSignal.timeout(20000) })
+    return res.data
+  },
+
+  setPlaudCloudAutoImport: async (enabled: boolean): Promise<PlaudCloudAutoImport> => {
+    const res = await fetchJSON<ApiEnvelope<PlaudCloudAutoImport>>('/plaud/cloud/auto-import', { method: 'PATCH', body: JSON.stringify({ enabled }), signal: AbortSignal.timeout(20000) })
     return res.data
   },
 

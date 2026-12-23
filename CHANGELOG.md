@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Plaud 4.0 accounts in the cloud import.** Accounts that Plaud migrated to 4.0 can be linked with
+  a sign-in copied from web.plaud.ai, and OpenPlod renews it. Older accounts work as before.
+- **Automatic cloud import.** Opt-in: checks the linked Plaud account every 15 minutes while
+  OpenPlod is running and imports recordings that were never in the vault. Paused in **Local only** mode.
+
 ## 1.1.0 - 2026-11-15
 
 Performance and housekeeping (1.1.0 Sprint 1). See the [sprint plan and outcome](docs/sprint-1.1.0-1.md).
