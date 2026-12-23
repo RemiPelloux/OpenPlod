@@ -1,4 +1,5 @@
 import type { Database } from 'bun:sqlite';
+import { findCloudCopy, type SavedPlaudRecording } from './plaud-same-recording';
 import { directPlaudConfigured, importDirectPlaudRecording, readDirectPlaudRecordings } from './plaud-direct';
 
 export class PlaudAutoImport {
@@ -25,15 +26,16 @@ export class PlaudAutoImport {
     try {
       const result = await this.adapter.list(); this.lastChecked = result.checkedAt;
       const observed = new Map<string, number>();
-      const existing = new Set((this.database.query(
-        `SELECT source_recording_id AS sourceId FROM recordings WHERE source_provider=? AND source_recording_id IS NOT NULL`,
-      ).all('plaud') as { sourceId: string }[]).map(row => row.sourceId));
+      const saved = this.database.query(
+        `SELECT id, source_recording_id AS sourceId, source_transport AS transport, recorded_at AS recordedAt FROM recordings WHERE source_provider=? AND source_recording_id IS NOT NULL`,
+      ).all('plaud') as SavedPlaudRecording[];
+      const existing = new Set(saved.map(row => row.sourceId));
       for (const session of result.sessions) {
         const source = `${result.serial}:${session.sessionId}`; observed.set(source, session.size);
         if (!this.enabled()) break;
         // Wait for an unchanged second observation so in-progress recordings are not imported.
         if (session.size <= 512 || this.previous.get(source) !== session.size) continue;
-        if (existing.has(source)) continue;
+        if (existing.has(source) || findCloudCopy(saved, session.sessionId)) continue;
         const imported = await this.adapter.import(session.sessionId);
         if (imported.added || imported.recording.sourceRecordingId === source) existing.add(source);
         if (imported.added) this.database.query('INSERT INTO plaud_import_events(recording_id,created_at) VALUES(?,?)').run(imported.recording.id, new Date().toISOString());

@@ -10,6 +10,7 @@ import { openPlaudCheckpoint } from './plaud-checkpoint';
 import { evaluateTailChecksum, TransferChecksumMismatch } from './transfer-checksum';
 import { ensureDiskSpace, fsyncDirectory } from '../library/durable-files';
 import { bluetoothSupported, isBluetoothIdentifier, isDesktopPlatform } from './plaud-bridge';
+import { sessionStart } from './plaud-same-recording';
 import { BINDING_TOKEN_PATTERN, PLAUD_SERIAL_PATTERN, identityFilePath } from './plaud-provision';
 
 interface DeviceIdentity extends PlaudIdentity { identifier: string; serial: string; bindingToken: string }
@@ -131,7 +132,7 @@ export async function importDirectPlaudRecording(sessionId: number) {
       // Device bytes, decoded audio and provenance are staged with the playback copy and become
       // visible together with the recording row (REL-03).
       const result = await importRecordingFile({ sourcePath: playbackPath, originalFilename: `Plaud-${sessionId}.m4a`,
-        provenance: { sourceProvider: 'plaud', sourceTransport: 'ble', sourceRecordingId: `${identity.serial}:${sessionId}` },
+        provenance: { sourceProvider: 'plaud', sourceTransport: 'ble', sourceRecordingId: `${identity.serial}:${sessionId}`, recordedAt: sessionStart(sessionId) },
         metadata: { durationMs },
         sidecars: [
           { name: 'device-original.plaud', sourcePath: encryptedPath },
